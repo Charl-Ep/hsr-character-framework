@@ -81,7 +81,17 @@ void Run() {
 
     // A missing optional profile does not discard the actual loaded Body mesh.
     const auto original_descriptor = Text(descriptor);
-    auto first = ReadLocatedPackage(std::filesystem::relative(descriptor));
+    auto first = [&] {
+        struct RestoreCwd {
+            std::filesystem::path previous;
+            ~RestoreCwd() {
+                std::error_code error;
+                std::filesystem::current_path(previous, error);
+            }
+        } restore_cwd{std::filesystem::current_path()};
+        std::filesystem::current_path(root);
+        return ReadLocatedPackage(std::filesystem::relative(descriptor, root));
+    }();
     Check(first.locator.descriptor_file == std::filesystem::canonical(descriptor).u8string(),
           "initial relative/Unicode selection did not retain canonical absolute UTF-8 path");
     Check(first.locator.expected_package_id == "shinobu-test" && first.inputs.model &&
