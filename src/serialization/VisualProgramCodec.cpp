@@ -594,8 +594,8 @@ VisualProgramAction visual_codec::CuedAction(const Json& row, const VisualProgra
 VisualProgram ParseVisualProgram(const std::string& text) {
     return *ParseScript(text)->program;
 }
-VisualSpatialAnchors ParseVisualSpatialAnchors(const std::string& text) {
-    const auto json = Json::parse(text);
+namespace visual_codec {
+VisualSpatialAnchors SpatialAnchors(const Json& json) {
     Need(json.is_object(), "visual anchors must be an object");
     VisualSpatialAnchors out;
     for (auto it = json.begin(); it != json.end(); ++it) {
@@ -614,5 +614,9 @@ VisualSpatialAnchors ParseVisualSpatialAnchors(const std::string& text) {
         out.emplace(Name(it.key()), anchor);
     }
     return out;
+}
+} // namespace visual_codec
+VisualSpatialAnchors ParseVisualSpatialAnchors(const std::string& text) {
+    return visual_codec::SpatialAnchors(Json::parse(text));
 }
 }

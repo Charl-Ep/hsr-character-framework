@@ -3,6 +3,7 @@
 #include <hksr/framework/catalog/CatalogSnapshot.hpp>
 #include <hksr/framework/character/CharacterPlan.hpp>
 #include <hksr/framework/character/CharacterRestoreState.hpp>
+#include <hksr/framework/character/FollowFormation.hpp>
 #include <hksr/framework/character/SceneCharacterState.hpp>
 #include <hksr/framework/application/ApplicationEvents.hpp>
 #include <hksr/framework/tasks/TaskControlTypes.hpp>
@@ -27,6 +28,20 @@ struct AddCharacter {
 struct SelectCharacterAction {
     std::uint64_t id;
     PlacedAction action;
+};
+struct SelectCharacterExpression {
+    std::uint64_t id;
+    ExpressionSelection selection;
+};
+struct SetCharacterModelPartVisible {
+    std::uint64_t id, creation;
+    std::string renderer;
+    bool visible;
+};
+struct LocalInteractionChoice {
+    std::uint64_t id, creation, revision;
+    std::optional<std::size_t> choice;
+    bool close = false;
 };
 struct SelectCatalogAction {
     std::uint64_t id;
@@ -74,6 +89,12 @@ struct AddPreparedCharacter {
     api::Position3 player_world_offset{2, 0, 0};
     bool transient = false;
     std::string task_catalog; // explicit per-instance development preview
+    std::shared_ptr<const ExpressionProfileInput> expression_profile;
+    std::string expression_error;
+    std::shared_ptr<const NpcActionPackage> local_actions;
+    std::string local_actions_error;
+    std::optional<PackageLocator> package_locator;
+    std::optional<DirectVisualSource> direct_visual;
 };
 struct ReadCharacterNpcActions {
     std::uint64_t id;
@@ -82,6 +103,11 @@ struct ReplacePreparedCharacter {
     std::uint64_t id = 0, source_request = 0;
     std::shared_ptr<const ModelAssetInput> payload;
     std::string npc_look_source;
+    std::shared_ptr<const ExpressionProfileInput> expression_profile;
+    std::string expression_error;
+    std::shared_ptr<const NpcActionPackage> local_actions;
+    std::string local_actions_error;
+    std::optional<PackageLocator> package_locator;
 };
 struct BrowseCharacterActions {
     std::uint64_t id;
@@ -94,6 +120,19 @@ struct PlaceCharacter {
 struct LookCharacter {
     std::uint64_t id;
     LookIntent intent;
+};
+struct FollowCharacter {
+    std::uint64_t id;
+    FollowIntent intent;
+};
+struct SetGlobalFollowPolicy {
+    FollowPolicy policy;
+};
+struct SetFollowFormations {
+    FollowFormationLibrary library;
+};
+struct ReturnToDefaultState {
+    std::uint64_t id;
 };
 struct SetCharacterPlaybackRate {
     std::uint64_t id;
@@ -115,13 +154,19 @@ struct ControlCharacterTask {
     std::uint64_t id = 0, creation = 0;
     TaskControlInput input;
 };
+struct PublishNpcActionPackages {
+    std::shared_ptr<const NpcActionLibrary> library;
+};
 using CharacterCommand =
-    std::variant<AddCharacter, SelectCharacterAction, EnableCharacter, RebuildCharacter, RequestCatalog, PrepareSource,
-                 RetrySource, ReleaseSource, RefreshActionDocument, RefreshAbilitySource, AddPreparedCharacter,
-                 ReplacePreparedCharacter, ReadCharacterNpcActions, BrowseCharacterActions, PlaceCharacter,
-                 LookCharacter, ReadCharacterControllerActions, SelectCatalogAction, ObserveCharacter, DeleteCharacter,
-                 IdleCharacter, LayoutCommand, ControlCharacterTask, SetCameraPresentations, PublishTaskCatalogs,
-                 SetCharacterPlaybackRate>;
+    std::variant<AddCharacter, SelectCharacterAction, EnableCharacter, RebuildCharacter, RequestCatalog,
+                 PrepareSource, RetrySource, ReleaseSource, RefreshActionDocument, RefreshAbilitySource,
+                 AddPreparedCharacter, ReplacePreparedCharacter, ReadCharacterNpcActions,
+                 BrowseCharacterActions, PlaceCharacter, LookCharacter, FollowCharacter, SetGlobalFollowPolicy,
+                 SetFollowFormations, ReturnToDefaultState, ReadCharacterControllerActions,
+                 SelectCatalogAction, ObserveCharacter, DeleteCharacter, IdleCharacter, LayoutCommand,
+                 ControlCharacterTask, SetCameraPresentations, PublishTaskCatalogs, SetCharacterPlaybackRate,
+                 PublishNpcActionPackages, SelectCharacterExpression, LocalInteractionChoice,
+                 SetCharacterModelPartVisible>;
 struct CommandReply {
     std::uint64_t serial = 0, character = 0;
     bool accepted = false;
@@ -129,6 +174,7 @@ struct CommandReply {
     std::uint64_t source_request = 0, action_intent = 0, operation = 0;
     std::optional<TaskControlResult> task;
     std::uint64_t task_catalog_revision = 0;
+    std::uint64_t npc_action_packages_revision = 0;
 };
 struct CharacterNpcActions {
     std::uint64_t creation = 0;
@@ -147,6 +193,10 @@ struct ApplicationSnapshot {
     bool prepared = false, closing = false, closed = false;
     bool camera_presentations = false;
     std::uint64_t camera_presentations_revision = 0;
+    FollowPolicy global_follow_policy;
+    std::uint64_t global_follow_policy_revision = 0;
+    FollowFormationLibrary follow_formations = DefaultFollowFormationLibrary();
+    std::uint64_t follow_formations_revision = 0;
     std::optional<SceneAddress> scene;
     std::vector<SceneCharacterStatus> characters;
     std::vector<std::string> binding_errors;

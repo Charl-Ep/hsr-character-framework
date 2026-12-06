@@ -6,8 +6,9 @@ Headers use `hksr/framework/<module>`. Source and test directories follow the sa
 |---|---|
 | `application` | Typed commands, receipts, snapshots and operation history |
 | `catalog` | Source preparation, action discovery and display families |
-| `character` | Logical instances, creation generations, controls and map membership |
-| `appearance` | Private model assembly, overlays and retirement |
+| `character` | Logical instances, creation generations, controls, follow/formations, local interaction and map membership |
+| `appearance` | Private model assembly, secondary motion, overlays and retirement |
+| `expressions` | Expression profile runtime and native/independent pose playback |
 | `presentation` | Actor playback and scoped audiovisual resources; groups below |
 | `tasks` | Typed task catalogs, context queries, selection, execution and presentation adapters |
 | `assets` | Package, mesh, texture and material inputs |

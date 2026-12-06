@@ -5,6 +5,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include "../../src/ui/Widgets.hpp"
 #include "../../src/ui/MouseRouting.hpp"
+#include "../../src/ui/UiPreferences.hpp"
 #include <Windows.h>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -210,6 +211,30 @@ void SettingsButton() {
     ImGui::DestroyContext(ctx);
     ImGui::SetCurrentContext(old);
 }
+void ExternalPackageHistoryTest() {
+    using namespace hksr::framework;
+    std::vector<ExternalPackageRecord> records;
+    Check(UpsertExternalPackageRecord(records, {"shinobu-oshino", "忍野忍", R"(C:\Mods\Shinobu\character.json)"}));
+    Check(UpsertExternalPackageRecord(records, {"other", "Other", R"(C:\Mods\Other\character.json)"}));
+    Check(records.size() == 2 && records[0].id == "other" && records[1].id == "shinobu-oshino");
+    // Case-insensitive and slash-normalized deduplication promotes entry to front.
+    Check(UpsertExternalPackageRecord(records, {"shinobu-oshino", "忍野忍", "c:/mods/shinobu/character.json"}));
+    Check(records.size() == 2 && records[0].id == "shinobu-oshino");
+    // Idempotent when already at front with identical data.
+    Check(!UpsertExternalPackageRecord(records, {"shinobu-oshino", "忍野忍", "c:/mods/shinobu/character.json"}));
+    const auto encoded = EncodeExternalPackageHistory(records);
+    const auto decoded = DecodeExternalPackageHistory(encoded);
+    Check(decoded == records);
+    const auto file = std::filesystem::temp_directory_path() / L"hksr-test-external-packages.json";
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+    Check(ui::WriteExternalPackageHistory(file, records));
+    Check(ui::ReadExternalPackageHistory(file) == records);
+    Check(RemoveExternalPackageRecord(records, R"(C:\MODS\SHINOBU\character.json)"));
+    Check(records.size() == 1 && records[0].id == "other");
+    Check(!RemoveExternalPackageRecord(records, R"(C:\MODS\SHINOBU\character.json)"));
+    std::filesystem::remove(file, ec);
+}
 }
 int main() {
     try {
@@ -221,6 +246,7 @@ int main() {
         SettingsButton();
         Routing();
         StringInput();
+        ExternalPackageHistoryTest();
         WNDCLASSW klass{};
         klass.lpfnWndProc = Original;
         klass.hInstance = GetModuleHandleW(nullptr);

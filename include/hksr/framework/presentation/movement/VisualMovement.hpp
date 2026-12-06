@@ -2,6 +2,7 @@
 #include <hksr/presentation/movement/OwnedMovementRequest.hpp>
 #include <hksr/presentation/movement/MovementGeometry.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramState.hpp>
+#include <hksr/framework/presentation/playback/ActionTypes.hpp>
 #include <functional>
 #include <string>
 
@@ -16,7 +17,7 @@ MovementRequestEndpoint BindMovementRequest(std::uint64_t, std::unique_ptr<api::
 // Owner-thread arbitration. A user placement ends earlier scripted movement;
 // its remaining movement/return steps cannot overwrite the new position.
 // A subsequently selected script captures the new epoch and can move normally.
-class MovementPlacementIntent {
+class ActorMovementController {
   public:
     std::uint64_t Epoch() const {
         return epoch_;

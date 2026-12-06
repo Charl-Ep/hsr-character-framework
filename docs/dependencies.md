@@ -21,4 +21,4 @@ CMake FetchContent downloads sources into the build cache.
 
 Sources have no local patches. Licenses are copied into the product package.
 
-To upgrade, change the manifest and run CTest. cpp-httplib updates also require checking accepted-socket ownership and shutdown integration in `src/http/HttpControl.cpp`, including `serve_guarded` and `process_and_close_socket`.
+To upgrade, change the manifest and run CTest. When upgrading cpp-httplib, verify accepted-socket ownership and graceful shutdown behavior in `src/http/HttpControl.cpp`.

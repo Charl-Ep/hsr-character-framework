@@ -12,11 +12,9 @@ inline bool OnlyAuditedEnvironmentTracks(const api::TimelineAssetInfo& asset) {
             continue;
         if (track.markers != 0)
             return false;
-        if (track.type == "UnityEngine.Timeline.MarkerTrack")
+        if (track.kind == api::TimelineTrackKind::Marker)
             continue;
-        if (track.type != "RPGTools.Timeline.LightControlTrack" &&
-            track.type != "RPGTools.Timeline.SceneLightControlTrack" &&
-            track.type != "RPGTools.Timeline.EnvironmentSyetem.EnviroSysAdjustLevelTrack")
+        if (track.kind != api::TimelineTrackKind::EnvironmentLight)
             return false;
         environment = true;
     }

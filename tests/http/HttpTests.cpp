@@ -161,7 +161,21 @@ void Protocol() {
                        {"action", {{"kind", "program"}, {"program", "fixture"}, {"action", ""}}}});
     });
     auto look =
-        http::Command({{"op", "look"}, {"character", 1}, {"mode", "point"}, {"point", {{"x", 1}, {"y", 2}, {"z", 3}}}});
+        http::Command({{"op", "action"},
+                       {"character", 5},
+                       {"action", {{"kind", "npc_package"}, {"package", "demo.npc"}, {"key", "wave"}}}});
+    const auto &npc_package = std::get<NpcMotion>(std::get<SelectCharacterAction>(look).action.request);
+    Check(npc_package.package && npc_package.package->package_id == "demo.npc" &&
+              npc_package.package->action_key == "wave" && !npc_package.definition && npc_package.id == 0,
+          "logical NPC package identity is deferred, not a concrete ID");
+    look = http::Command(
+        {{"op", "expression_profile"}, {"character", 5}, {"pose", "smile"}, {"transition", .2}});
+    Check(std::get<SelectCharacterExpression>(look).selection.pose == std::optional<std::string>("smile"),
+          "profile pose keeps its own typed command");
+    look = http::Command({{"op", "expression_profile"}, {"character", 5}, {"pose", nullptr}});
+    Check(!std::get<SelectCharacterExpression>(look).selection.pose, "explicit profile default");
+    look = http::Command(
+        {{"op", "look"}, {"character", 1}, {"mode", "point"}, {"point", {{"x", 1}, {"y", 2}, {"z", 3}}}});
     Check(std::get<LookCharacter>(look).intent.point.z == 3, "point gaze");
     for (const auto* name : {"rebuild", "browse_actions", "browse_npc_actions", "delete", "idle"})
         http::Command({{"op", name}, {"character", 1}});

@@ -1,7 +1,7 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
 #include <hksr/model/ModelAccess.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
-#include <hksr/framework/presentation/playback/TaskPlaybackBindings.hpp>
+#include <hksr/framework/character/TaskPlaybackBindings.hpp>
 #include <hksr/framework/tasks/TaskPresentation.hpp>
 #include "../../support/AnimationComponentDeclarations.hpp"
 #include <Windows.h>

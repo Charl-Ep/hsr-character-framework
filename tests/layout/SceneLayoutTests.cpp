@@ -1,6 +1,6 @@
 #include <hksr/framework/layout/SceneLayout.hpp>
 #include <hksr/framework/layout/LayoutStorage.hpp>
-#include <hksr/presentation/PresentationBindings.hpp>
+#include <hksr/bindings/PresentationBindings.hpp>
 #include <hksr/framework/character/SceneCharacters.hpp>
 #include <hksr/framework/host/RuntimeServices.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramRuntime.hpp>
@@ -64,6 +64,32 @@ void TestSceneLayout() {
     Check(!encoded.contains("restore") && encoded["playback_rate"] == 2 &&
           encoded["presentation_phase"] == "authored-phase" && encoded.contains("visual_reaction"));
     const auto parsed = DecodeSceneLayout(bytes);
+    auto legacy = nlohmann::json::parse(bytes);
+    Check(legacy["version"] == 2);
+    legacy["version"] = 1;
+    Check(SameLayout(data, DecodeSceneLayout(legacy.dump())));
+    legacy["version"] = 3;
+    Reject([&] { DecodeSceneLayout(legacy.dump()); });
+    auto expression_layout = data;
+    expression_layout.characters[0].restore.expression_selection = ExpressionSelection{{}, .25f};
+    auto expression_saved = DecodeSceneLayout(EncodeSceneLayout(expression_layout));
+    Check(SameLayout(expression_layout, expression_saved) && !SameLayout(data, expression_saved));
+    expression_layout.characters[0].restore.expression_selection->pose = "remember-this-key";
+    Check(!SameLayout(expression_layout, expression_saved));
+    expression_layout.characters[0].restore.expression_selection->transition_seconds = -1;
+    Reject([&] { EncodeSceneLayout(expression_layout); });
+    auto package_layout = data;
+    package_layout.characters[0].source = PackageLocator{"C:/fixture/character.json", "fixture-id"};
+    package_layout.characters[0].restore.hidden_model_parts = {"Bandage", "WhiteApronAndBows"};
+    Check(SameLayout(package_layout, DecodeSceneLayout(EncodeSceneLayout(package_layout))));
+    auto shown = package_layout;
+    shown.characters[0].restore.hidden_model_parts.erase("Bandage");
+    Check(!SameLayout(package_layout, shown));
+    auto package_json = nlohmann::json::parse(EncodeSceneLayout(package_layout));
+    package_json["version"] = 1;
+    Reject([&] { DecodeSceneLayout(package_json.dump()); });
+    package_layout.characters[0].source = PackageLocator{"relative.json", "fixture-id"};
+    Reject([&] { EncodeSceneLayout(package_layout); });
     Check(parsed.characters[1].restore.playback_rate == 2);
     auto bad_rate = data;
     bad_rate.characters[0].restore.playback_rate = 3;
@@ -215,6 +241,19 @@ void TestSceneLayout() {
     grounded.characters[0].placement.snap_to_ground = false;
     grounded.characters[1].placement.snap_to_ground = true;
     Check(!SameLayout(parsed, grounded) && SameLayout(grounded, DecodeSceneLayout(EncodeSceneLayout(grounded))));
+    auto formed = parsed;
+    formed.follow_formation_id = "triangle";
+    formed.characters[0].follow.mode = FollowMode::Player;
+    formed.characters[0].follow.slot_offset_x = -1.25f;
+    formed.characters[0].follow.slot_offset_z = -2.5f;
+    auto legacy_formed = nlohmann::json::parse(EncodeSceneLayout(formed));
+    legacy_formed.at("characters").at(0).at("follow")["formation_slot"] = 2;
+    const auto formed_roundtrip = DecodeSceneLayout(legacy_formed.dump());
+    Check(!SameLayout(parsed, formed_roundtrip) && SameLayout(formed, formed_roundtrip) &&
+          formed_roundtrip.follow_formation_id == "triangle" &&
+          EncodeSceneLayout(formed_roundtrip).find("formation_slot") == std::string::npos &&
+          formed_roundtrip.characters[0].follow.slot_offset_x == -1.25f &&
+          formed_roundtrip.characters[0].follow.slot_offset_z == -2.5f);
     auto bad = data;
     bad.characters[1].key = 17;
     Reject([&] { EncodeSceneLayout(bad); });
@@ -342,8 +381,8 @@ void TestSceneLayout() {
                            {reinterpret_cast<void*>(release), &info},
                            {},
                            {}};
-    RuntimeServices runtime(objects, bindings);
-    SceneCharacters scene(runtime.Sessions(false), SceneCharacters::Create{});
+    RuntimeServices runtime(objects, std::make_unique<hksr::api::PresentationContext>(objects, bindings));
+    SceneCharacters scene(runtime.Sessions(), SceneCharacters::Create{});
     CharacterPlan plan;
     plan.package.npc_id = 1110;
     plan.source_intent = BrowseNpc{1110};
@@ -352,7 +391,7 @@ void TestSceneLayout() {
     {
         // Saving a map projects only its own logical entries, even when the
         // registry retains other maps and a session-only development actor.
-        SceneCharacters maps(runtime.Sessions(false), SceneCharacters::Create{});
+        SceneCharacters maps(runtime.Sessions(), SceneCharacters::Create{});
         const auto a = maps.Add("map-one", plan, {}, first.placement);
         const auto b = maps.Add("map-two", plan, {}, second.placement);
         maps.SetEnabled(b, false);
@@ -532,7 +571,7 @@ void TestSceneLayout() {
     scene.Shutdown();
 
     {
-        SceneCharacters restored_scene(runtime.Sessions(false), SceneCharacters::Create{});
+        SceneCharacters restored_scene(runtime.Sessions(), SceneCharacters::Create{});
         CharacterPlan restore_plan;
         restore_plan.package.npc_id = 1110;
         restore_plan.source_intent = BrowseNpc{1110};

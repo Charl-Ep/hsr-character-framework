@@ -22,7 +22,7 @@ struct NpcModelStatus {
 class NpcModels {
   public:
     NpcModels(api::EntityCreationSession& npc, api::GameWorld* owner_world,
-              std::shared_ptr<const ModelAssetInput> input, std::shared_ptr<const api::ModelServices> services);
+              std::shared_ptr<const ModelAssetInput> input, AppearanceProviders services);
     void Service(const api::WorldFrame& frame, ModelAssetServices assets, const api::SceneObjects& scene);
     void SetEnabled(bool enabled) noexcept {
         status_.enabled = enabled;
@@ -47,7 +47,7 @@ class NpcModels {
     api::EntityCreationSession& npc_;
     api::GameWorld* world_;
     std::shared_ptr<const ModelAssetInput> input_;
-    std::shared_ptr<const api::ModelServices> services_;
+    AppearanceProviders services_;
     const api::EntityAccess& entities_;
     const api::ModelAccess& models_;
     std::unique_ptr<api::ManagedRoots> roots_;

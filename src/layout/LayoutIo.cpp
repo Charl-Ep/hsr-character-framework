@@ -68,6 +68,30 @@ void LayoutIo::Pump() {
                 result.names = storage_.Names(r.scene);
                 break;
             }
+            if (result.layout) {
+                std::map<std::pair<std::string, std::string>, LocatedPackageInputs> loaded_packages;
+                for (const auto &row : result.layout->characters)
+                    if (const auto *locator = std::get_if<PackageLocator>(&row.source)) {
+                        try {
+                            const auto path = std::filesystem::u8path(locator->descriptor_file);
+                            std::error_code ec;
+                            const auto canonical = std::filesystem::weakly_canonical(path, ec);
+                            const auto key = std::make_pair(
+                                ec ? locator->descriptor_file : canonical.generic_u8string(),
+                                locator->expected_package_id);
+                            auto cached = loaded_packages.find(key);
+                            if (cached == loaded_packages.end()) {
+                                cached = loaded_packages
+                                             .emplace(key, ReadLocatedPackage(path, locator->expected_package_id, log_))
+                                             .first;
+                            }
+                            result.packages.emplace(row.key, cached->second);
+                        } catch (const std::exception &error) {
+                            throw std::runtime_error("layout package entry " + std::to_string(row.key) + " (" +
+                                                     locator->descriptor_file + "): " + error.what());
+                        }
+                    }
+            }
         } catch (const std::exception& e) {
             result.error = e.what();
         } catch (...) {

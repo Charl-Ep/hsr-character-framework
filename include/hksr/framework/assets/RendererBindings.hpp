@@ -1,8 +1,7 @@
 #pragma once
 #include <hksr/unity/RendererAccess.hpp>
-#include <hksr/model/ModelServices.hpp>
 #include <hksr/managed/ManagedRoots.hpp>
-#include <hksr/unity/OwnedUnityObjects.hpp>
+#include <hksr/unity/UnityObjectResources.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,7 +11,8 @@ struct RendererOverride {
     void* renderer = nullptr;
     void* mesh = nullptr;
     void* materials = nullptr;
-    void* bones = nullptr; // null means leave the original palette unchanged
+    void *bones = nullptr; // null means leave the original palette unchanged
+    bool write_mesh = true, write_materials = true;
 };
 struct BindingReceipt {
     std::size_t index = 0;
@@ -36,7 +36,7 @@ struct BindingResult {
 // restoration after pooling is not supported. No JSON/probe state dependency.
 class RendererBindings {
   public:
-    explicit RendererBindings(std::shared_ptr<const api::ModelServices> services);
+    RendererBindings(api::RendererAccess, std::shared_ptr<const api::UnityObjectResources>);
     ~RendererBindings(); // no engine calls; caller must Close at a valid boundary
     RendererBindings(const RendererBindings&) = delete;
     RendererBindings& operator=(const RendererBindings&) = delete;

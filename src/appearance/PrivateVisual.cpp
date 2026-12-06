@@ -2,8 +2,8 @@
 #include <stdexcept>
 
 namespace hksr::framework {
-PrivateVisual::PrivateVisual(const api::ModelServices& services)
-    : roots_(services.CreateRoots()), leases_(services.CreateAssetLeases()), native_(services.CreateNativeObjects()) {}
+PrivateVisual::PrivateVisual(const api::UnityObjectResources& objects)
+    : roots_(objects.CreateRoots()), leases_(objects.CreateAssetLeases()), native_(objects.CreateNativeObjects()) {}
 void* PrivateVisual::Keep(api::ObjectResult value, const char* label) {
     if (!value.call.returned || !value.object)
         throw std::runtime_error(label);
@@ -16,23 +16,33 @@ void* PrivateVisual::Keep(api::ObjectResult value, const char* label) {
 }
 BindingResult PrivateVisual::Prepare(api::ManagedObjects& objects, const api::SceneObjects& scene,
                                      const api::ManagedArrays& arrays, const api::VisualObjects& visuals,
-                                     const std::string& path, VisualRoot root) {
+                                     const std::string& path, VisualRoot root, const std::string& bundle,
+                                     const api::LocalAssetBundle::Factory& bundles) {
     if (status_.started || status_.closing)
         throw std::logic_error("private visual is single-use");
     status_.started = true;
     try {
         if (path.empty())
             throw std::invalid_argument("visual source path empty");
-        auto* type = Keep(objects.ManagedType("UnityEngine", "GameObject"), "GameObject type");
-        auto* name = Keep(objects.NewStringUtf8(path.c_str()), "prefab path");
-        status_.lease = leases_->Acquire(name, type, false);
-        status_.source_lease = leases_->Status(status_.lease);
-        auto* prefab = leases_->Object(status_.lease);
-        if (!prefab)
-            throw std::runtime_error("independent prefab lease failed");
+        auto* type = Keep(api::ResolveVisualObjectType(objects, api::VisualObjectType::GameObject), "GameObject type");
+        void* prefab = nullptr;
+        if (bundle.empty()) {
+            auto* name = Keep(objects.NewStringUtf8(path.c_str()), "prefab path");
+            status_.lease = leases_->Acquire(name, type, false);
+            status_.source_lease = leases_->Status(status_.lease);
+            prefab = leases_->Object(status_.lease);
+            if (!prefab)
+                throw std::runtime_error("independent prefab lease failed");
+        } else {
+            bundle_ = bundles ? bundles() : nullptr;
+            if (!bundle_)
+                throw std::runtime_error("local Art bundle services unavailable");
+            prefab = Keep(bundle_->Load(bundle, path, type), "local Art prefab load failed");
+        }
         status_.source = prefab;
         if (root == VisualRoot::UniqueAnimator) {
-            auto* animator_type = Keep(objects.ManagedType("UnityEngine", "Animator"), "Animator type");
+            auto* animator_type =
+                Keep(api::ResolveVisualObjectType(objects, api::VisualObjectType::Animator), "Animator type");
             auto* components = Keep(scene.Components(prefab, animator_type, true), "source Animator enumeration");
             const auto count = arrays.Length(components);
             if (!count.read.returned || count.value != 1)
@@ -40,7 +50,7 @@ BindingResult PrivateVisual::Prepare(api::ManagedObjects& objects, const api::Sc
             auto* animator = Keep(arrays.Get(components, 0), "source Animator");
             status_.source = Keep(visuals.GameObject(animator), "source Animator GameObject");
         }
-        const auto allocated = objects.AllocateObject("UnityEngine", "GameObject");
+        const auto allocated = api::AllocateVisualObject(objects, api::VisualObjectType::GameObject);
         if (!allocated.call.returned || !allocated.object)
             throw std::runtime_error("staging allocation failed");
         status_.staging = allocated.object;
@@ -128,6 +138,8 @@ BindingResult PrivateVisual::Close(const api::VisualObjects& visuals, bool relea
             if (!status_.source_lease.complete)
                 out.errors.push_back("source lease cleanup unresolved");
         }
+        if (bundle_ && !bundle_->Close())
+            out.errors.push_back("local Art bundle cleanup pending");
         for (auto id : root_ids_)
             if (id && !roots_->Release(id).complete)
                 out.errors.push_back("visual input root cleanup unresolved");

@@ -9,4 +9,5 @@ std::vector<VisualInstruction> Instructions(const nlohmann::json&, const VisualP
                                           const std::string& path = "instructions", bool request_fields = false);
 VisualProgramContext Context(const nlohmann::json&, const VisualProgram&, const std::string& path);
 VisualProgramAction CuedAction(const nlohmann::json&, const VisualProgram&, const std::string& path);
+VisualSpatialAnchors SpatialAnchors(const nlohmann::json&);
 }

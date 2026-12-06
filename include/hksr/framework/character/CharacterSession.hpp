@@ -3,7 +3,7 @@
 #include <hksr/framework/character/CharacterPlan.hpp>
 #include <hksr/framework/character/CharacterRestoreState.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramBindings.hpp>
-#include <hksr/framework/presentation/model/ModelActionHandoff.hpp>
+#include <hksr/framework/character/ModelActionHandoff.hpp>
 #include <hksr/framework/catalog/ActionCatalog.hpp>
 #include <hksr/model/ModelBaselineCapture.hpp>
 #include <hksr/animation/ActorTiming.hpp>
@@ -23,7 +23,8 @@ struct CharacterSessionServices {
     std::function<std::unique_ptr<api::ActorTiming>(api::EntityToken, api::GameWorld*)> timing;
     std::function<void(api::EntityToken, api::GameWorld*, unsigned)> audio;
     std::function<void(api::EntityToken, api::GameWorld*)> clear_audio;
-    std::function<void(api::EntityToken, api::GameWorld*, unsigned)> audio_rate;
+    std::function<void(api::EntityToken, api::GameWorld *, unsigned)> audio_rate;
+    std::function<api::NpcMotionSources(void *)> npc_motions;
 };
 // Actual source -> CharacterInstance -> model/action handoff assembly. No UI,
 // scanning, player borrowing or implicit game launch. Create/Service execute
@@ -35,6 +36,7 @@ class CharacterSession {
                      CharacterRestoreState restore = {}, VisualProgramBindings bindings = {});
     void Create(const api::NpcCreateInput& input);
     void Create(const api::StoryCreateInput& input);
+    void Create(api::VisualActorCreateInput input, AppearanceServices services);
     std::uint64_t Queue(ActionDomain domain, ActionRequest action);
     // Correlated to Queue's session-local identity, not the handoff's ticket.
     std::optional<ActionExecutionStatus> ActionStatus() const;
@@ -51,7 +53,13 @@ class CharacterSession {
     const CharacterInstance& Character() const {
         return character_;
     }
-    const ModelActionHandoff* Handoff() const {
+    bool RequestExpression(const ExpressionSelection &value, std::string &error) {
+        return character_.RequestExpression(value, error);
+    }
+    void SetModelPartVisible(std::string_view renderer, bool visible) {
+        character_.SetModelPartVisible(renderer, visible);
+    }
+    const ModelActionHandoff *Handoff() const {
         return handoff_.get();
     }
     const CharacterPlan& Plan() const {
@@ -60,9 +68,14 @@ class CharacterSession {
     unsigned PlaybackRate() const noexcept {
         return playback_rate_;
     }
+    void InvalidateNpcMotionSource() {
+        if (handoff_)
+            handoff_->InvalidateNpcMotionSource();
+    }
 
   private:
     bool Ended() const;
+    void AdoptCreatedActor(const char* error);
     bool PrepareBaseline(const api::WorldFrame& frame, AppearanceServices appearance, api::AnimationInputTypes types);
     void StartHandoff(std::unique_ptr<api::ModelProfileRequest> request);
     bool CloseBaseline();

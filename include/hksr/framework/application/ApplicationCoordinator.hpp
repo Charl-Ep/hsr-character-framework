@@ -25,7 +25,7 @@ struct ApplicationRuntimePorts {
 class ApplicationCoordinator {
   public:
     ApplicationCoordinator(ApplicationService&, SceneCharacters&, std::unique_ptr<CatalogBrowser>,
-                           api::RuntimeCapabilities, ApplicationRuntimePorts,
+                           ApplicationRuntimePorts,
                            std::function<void(const std::string&)> diagnostic = {});
     void Dispatch(ApplicationService::PendingCommand&, const std::optional<SceneAddress>&, const api::WorldFrame&,
                   bool closing);
@@ -47,12 +47,13 @@ class ApplicationCoordinator {
     ApplicationService& application_;
     SceneCharacters& characters_;
     std::unique_ptr<CatalogBrowser> catalog_;
-    api::RuntimeCapabilities capabilities_;
     ApplicationRuntimePorts runtime_;
     std::function<void(const std::string&)> diagnostic_;
     OperationHistory operations_;
     std::unique_ptr<LayoutController> layouts_;
     bool camera_presentations_ = false;
     std::uint64_t camera_presentations_revision_ = 0;
+    std::uint64_t global_follow_policy_revision_ = 0;
+    std::uint64_t follow_formations_revision_ = 0;
 };
 }

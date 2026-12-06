@@ -14,7 +14,10 @@ endif()
 string(REPLACE "\r" "" members "${members}")
 string(REPLACE "\n" ";" members "${members}")
 foreach(required Hksr.Api.dll Hksr.CharacterFramework.dll package.json LICENSE AudioCatalog/events.json
-                 docs/script-api.md docs/script-api.d.ts docs/examples/standby.script.json)
+                 Assets/exploration-base-controller.bundle
+                 ActionPackages/README.md ActionPackages/official-girl-npc-actions/npc-actions.json
+                 FORMAT.md docs/secondary-motion.md docs/rendering-operations.md docs/effect-layouts.md
+                 docs/exploration-controller.md docs/script-api.md docs/script-api.d.ts docs/examples/standby.script.json)
     if(NOT "CharacterFramework/${required}" IN_LIST members)
         message(FATAL_ERROR "Package is missing ${required}")
     endif()
@@ -65,6 +68,13 @@ execute_process(COMMAND "${SCRIPT_READER}" --script-directory "${package_root}/S
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Packaged script composition failed: ${out}\n${err}")
+endif()
+if(DEFINED ACTION_PACKAGE_READER)
+    execute_process(COMMAND "${ACTION_PACKAGE_READER}" --directory "${package_root}/ActionPackages"
+        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Packaged built-in action packages failed validation: ${out}\n${err}")
+    endif()
 endif()
 file(READ "${output}/unpacked/CharacterFramework/package.json" metadata)
 string(JSON flavor GET "${metadata}" build_flavor)

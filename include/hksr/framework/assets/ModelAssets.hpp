@@ -7,6 +7,7 @@
 #include <hksr/framework/assets/ReferenceArrays.hpp>
 #include <hksr/framework/assets/RendererBindings.hpp>
 #include <hksr/managed/ManagedObjects.hpp>
+#include <hksr/model/MaterialConsumerDrain.hpp>
 
 namespace hksr::framework {
 // Resolved once by the host. No addresses, class offsets or character-specific
@@ -26,7 +27,8 @@ struct ModelRendererTarget {
     std::string role;
     void* renderer = nullptr; // this model epoch, never the player's renderer
     void* template_mesh = nullptr;
-    void* template_materials = nullptr; // independent source Material[]
+    void *template_materials = nullptr; // independent source Material[]
+    void *instance_materials = nullptr; // material-only preserves unselected slots
 };
 struct ModelAssetReceipt {
     std::vector<MeshPreparation> meshes;
@@ -42,7 +44,7 @@ struct ModelAssetReceipt {
 // Never discard this owner on a partial failure. No engine calls in destructor.
 class ModelAssets {
   public:
-    explicit ModelAssets(std::shared_ptr<const api::ModelServices> services);
+    ModelAssets(api::RendererAccess, std::shared_ptr<const api::UnityObjectResources>);
     ModelAssets(const ModelAssets&) = delete;
     ModelAssets& operator=(const ModelAssets&) = delete;
     ModelAssetReceipt Prepare(ModelAssetServices services, const ModelAssetInput& input,
@@ -54,6 +56,7 @@ class ModelAssets {
     void SealWithoutRestore() noexcept;
     BindingResult ObserveReleasedRenderers();
     BindingResult Close();
+    api::MaterialConsumerInput ConsumerInput(void *private_art) const;
 
   private:
     void* Keep(api::ObjectResult object);
@@ -62,6 +65,7 @@ class ModelAssets {
     std::unique_ptr<api::OwnedUnityObjects> native_;
     RendererBindings bindings_;
     std::vector<api::ManagedRootId> root_ids_;
+    api::MaterialConsumerInput consumers_;
     bool started_ = false, prepared_ = false, closing_ = false;
 };
 }

@@ -1035,7 +1035,7 @@ std::shared_ptr<const VisualProgramInput> ParseScript(const std::string& text, S
     if (json.contains("defaults")) {
         const auto& defaults = json.at("defaults");
         result->choices = defaults.value("choices", Json::object()).get<std::map<std::string, std::string>>();
-        result->anchors = ParseVisualSpatialAnchors(defaults.value("anchors", Json::object()).dump());
+        result->anchors = visual_codec::SpatialAnchors(defaults.value("anchors", Json::object()));
     }
     return result;
 }

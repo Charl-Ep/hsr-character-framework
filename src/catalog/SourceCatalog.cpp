@@ -75,7 +75,8 @@ BattlePresentation SourceCatalog::Presentation(const api::AvatarCatalogRow& avat
 }
 SourcePreparation::SourcePreparation(api::CharacterCatalog rows, api::OfficialCatalog& api)
     : SourcePreparation(std::move(rows),
-                        CatalogQueries{[&api](const auto& path) { return api.ReadPresentationConfig(path); }}) {}
+                        CatalogQueries{[&api](const auto& path) { return api.ReadPresentationConfig(path); },
+                                       [&api](const auto& path) { return api.ReadAdventureExpressionSources(path); }}) {}
 SourcePreparation::SourcePreparation(api::CharacterCatalog rows, CatalogQueries queries)
     : catalog_(std::move(rows)), queries_(std::move(queries)) {}
 void SourcePreparation::Player(PlayerKey key) {
@@ -140,14 +141,64 @@ void SourcePreparation::SelectBattle(std::uint32_t avatar) {
     }
     result_.summary.finished = true; // exploration source remains usable on battle errors
 }
+void SourcePreparation::SelectExpressions(const CharacterPackage& package) {
+    if (!queries_.expressions || package.source != SourceKind::Official)
+        return;
+    std::string config_path;
+    if (package.construction == ConstructionKind::StoryActor) {
+        if (package.appearance)
+            config_path = package.appearance->character_config;
+    } else if (package.npc_id && !package.appearance) {
+        for (const auto& npc : catalog_.Rows().npcs.rows)
+            if (npc.id == package.npc_id) {
+                config_path = npc.character_config;
+                break;
+            }
+    }
+    if (config_path.empty())
+        return;
+    auto found = expressions_.find(config_path);
+    if (found == expressions_.end()) {
+        api::AdventureExpressionSources sources;
+        sources.path = config_path;
+        try {
+            sources = queries_.expressions(config_path);
+        } catch (const std::exception& error) {
+            sources.issues.push_back({-1, "AdventureExpressionSources", error.what()});
+        }
+        found = expressions_.emplace(config_path, std::move(sources)).first;
+    }
+    const auto& sources = found->second;
+    if (package.construction == ConstructionKind::StoryActor) {
+        if (!sources.clip_poses.empty()) {
+            auto input = std::make_shared<ExpressionProfileInput>();
+            for (const auto& clip : sources.clip_poses) {
+                input->native.custom_full_poses.push_back({clip.id, clip.clip_path});
+                input->choices.push_back({clip.id, clip.display_name.empty() ? clip.id : clip.display_name});
+            }
+            result_.summary.expression_profile = std::move(input);
+        }
+    } else if (sources.talk_emotion_asset.available && !sources.talk_emotion_asset.value.empty()) {
+        auto input = std::make_shared<ExpressionProfileInput>();
+        input->native.official_talk_asset = sources.talk_emotion_asset.value;
+        result_.summary.expression_profile = std::move(input);
+    }
+}
 void SourcePreparation::Advance() {
     if (result_.summary.finished)
         return;
     if (result_.skin) {
+        if (result_.summary.character)
+            SelectExpressions(*result_.summary.character);
         SelectBattle(result_.skin->Status().avatar_id);
         return;
     }
     if (package_) {
+        if (package_->direct_visual) {
+            result_.summary.finished = true;
+            return;
+        }
+        SelectExpressions(*package_);
         auto players = catalog_.PackageSources(*package_);
         if (players.empty()) {
             result_.summary.finished = true;
@@ -167,6 +218,7 @@ void SourcePreparation::Advance() {
         return;
     }
     result_.summary.character = SourceCatalog::PlayerPackage(*player_);
+    SelectExpressions(*result_.summary.character);
     SelectBattle(player_->avatar);
 }
 void SourcePreparation::InvalidateFailures(const std::vector<std::string>& presentations) {

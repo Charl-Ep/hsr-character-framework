@@ -54,8 +54,8 @@ void ActionPlayback::StartReady(const ReadyState& request, void* animator, void*
     }
     if (!blending.read.returned)
         throw std::runtime_error("ready transition observation unavailable");
-    // Official NNMPPHHHEIK helper BCCD000(..., true) uses the NEXT state
-    // during a blend, including its normalized time for the reverse window.
+    // The native ready-action helper uses the NEXT state during a blend,
+    // including its normalized time for the reverse window.
     const auto current = blending.value ? actions_.NextState(animator) : actions_.CurrentState(animator);
     if (!live()) {
         receipt.outcome = ActionOutcome::Cancelled;

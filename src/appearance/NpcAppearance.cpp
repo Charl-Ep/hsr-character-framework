@@ -3,12 +3,14 @@
 #include <stdexcept>
 
 namespace hksr::framework {
-NpcAppearance::NpcAppearance(api::EntityCreationSession& npc, api::GameWorld* world, Appearance source,
-                             std::shared_ptr<const ModelAssetInput> payload, VisualRoot root, std::string look_source,
-                             std::shared_ptr<const api::ModelServices> services)
+NpcAppearance::NpcAppearance(api::EntityCreationSession &npc, api::GameWorld *world, Appearance source,
+                             std::shared_ptr<const ModelAssetInput> payload, VisualRoot root,
+                             std::string look_source, AppearanceProviders services,
+                             ExpressionProfileRuntime *expression)
     : npc_(npc), world_(world), source_(std::move(source)), payload_(std::move(payload)), root_(root),
-      look_source_(std::move(look_source)), services_(std::move(services)), entities_(services_->Entities()),
-      models_(services_->Models()), admission_(services_->Admission()), roots_(services_->CreateRoots()) {
+      expression_(expression), look_source_(std::move(look_source)), services_(std::move(services)),
+      entities_(services_.models->Entities()), models_(services_.models->Models()),
+      admission_(services_.models->Admission()), roots_(services_.objects->CreateRoots()) {
     if (!world_ || source_.template_prefab.empty())
         throw std::invalid_argument("NPC appearance needs owner world and independent source");
 }
@@ -106,7 +108,7 @@ void NpcAppearance::Service(const api::WorldFrame& frame, AppearanceServices ser
             return;
         if (!type_attempted_) {
             type_attempted_ = true;
-            const auto type = services_->ComponentType(services.assets.objects);
+            const auto type = services_.models->ComponentType(services.assets.objects);
             if (!type.call.returned || !type.object)
                 throw std::runtime_error("appearance model System.Type unavailable");
             type_ = roots_->Keep(type.object);
@@ -148,10 +150,10 @@ void NpcAppearance::Service(const api::WorldFrame& frame, AppearanceServices ser
                 return;
             attempted_model_ = model;
             attempted_art_ = state.art.value;
-            active_ = std::make_unique<AppearanceModel>(services_);
+            active_ = std::make_unique<AppearanceModel>(services_, expression_);
             ++status_.incarnations;
             active_->Prepare(services.assets, services.scene, services.visuals, services.config, source_, root_,
-                             payload_.get());
+                             payload_.get(), services.local_bundles);
             if (active_->Status().prepared) {
                 // The factory's actual resource path is still available before
                 // Supply. Use the authored asset, not live IK target state.
@@ -171,16 +173,32 @@ void NpcAppearance::Service(const api::WorldFrame& frame, AppearanceServices ser
                 status_.look_source = source;
                 active_->PrepareLookSupport({services.assets.objects, services.scene, services.assets.arrays,
                                              services.visuals, services.components},
-                                            source);
+                                            source, services.look_support);
             }
         }
-        if (!active_->Status().prepared)
+        if (!active_->Status().prepared) {
+            const auto& failed = active_->Status();
+            status_.errors = failed.errors;
+            const auto add = [&](const BindingResult& result) {
+                status_.errors.insert(status_.errors.end(), result.errors.begin(), result.errors.end());
+            };
+            add(active_->Visual().preparation);
+            add(failed.discovery.result); add(failed.resources.result); add(failed.publication);
+            // The failed incarnation retains the attempted model/Art identity.
+            // Drain its inactive staging without retrying on every frame.
+            Retire(false, false);
+            Drain(true, false, services.visuals);
             return;
+        }
         if (!active_->Slot().started) {
             attempted_model_ = model;
             active_->Submit(services.assets.objects, model);
         }
         status_.errors = active_->Status().errors;
+        if (!active_->Status().prepared && !active_->Slot().supply_attempted) {
+            Retire(false, false);
+            Drain(true, false, services.visuals);
+        }
     } catch (const std::exception& error) {
         status_.errors = {error.what()};
     }

@@ -32,6 +32,7 @@ class SourceCatalog {
 };
 struct CatalogQueries {
     std::function<api::PresentationConfigInput(const std::string&)> presentation;
+    std::function<api::AdventureExpressionSources(const std::string&)> expressions = {};
 };
 // One domain-local value cache shared by preparation requests. Configs are
 // loaded on demand once per distinct path; no player object or prefab loading.
@@ -56,11 +57,13 @@ class SourcePreparation {
 
   private:
     void SelectBattle(std::uint32_t avatar);
+    void SelectExpressions(const CharacterPackage& package);
     SourceCatalog catalog_;
     CatalogQueries queries_;
     std::optional<api::PlayerCatalogRow> player_;
     std::optional<CharacterPackage> package_;
     std::map<std::string, api::PresentationConfigInput> presentations_;
+    std::map<std::string, api::AdventureExpressionSources> expressions_;
     PreparedSource result_;
 };
 }

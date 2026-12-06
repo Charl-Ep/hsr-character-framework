@@ -1,5 +1,6 @@
 #pragma once
 #include <hksr/framework/assets/CharacterPackage.hpp>
+#include <hksr/framework/expressions/ExpressionProfile.hpp>
 #include <hksr/model/ModelProfileInputs.hpp>
 #include <hksr/animation/OfficialCatalog.hpp>
 #include <hksr/model/CharacterSkin.hpp>
@@ -30,6 +31,7 @@ struct SourceSummary {
     std::optional<CharacterPackage> character;
     BattleSourceChoice battle;
     std::optional<BattlePresentation> presentation;
+    std::shared_ptr<const ExpressionProfileInput> expression_profile;
     bool finished = false;
     std::vector<std::string> errors;
 };

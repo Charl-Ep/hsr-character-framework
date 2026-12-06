@@ -198,13 +198,16 @@ VisualProgramSnapshot ProgramSnapshot(const Json& json) {
 std::string EncodeSceneLayout(const SceneLayout& layout) {
     ValidateSceneLayout(layout);
     Json out = {
-        {"format", "hksr.scene-layout"}, {"version", 1}, {"scene", layout.scene}, {"characters", Json::array()}};
+        {"format", "hksr.scene-layout"}, {"version", 2}, {"scene", layout.scene}, {"characters", Json::array()}};
     for (const auto& row : layout.characters) {
         Json source;
         if (const auto* npc = std::get_if<BrowseNpc>(&row.source))
             source = {{"kind", "npc"}, {"npc_id", npc->id}};
         else if (const auto* skin = std::get_if<BrowseSkin>(&row.source))
             source = {{"kind", "skin"}, {"skin_id", skin->skin_id}};
+        else if (const auto *locator = std::get_if<PackageLocator>(&row.source))
+            source = {{"kind", "package"}, {"descriptor_file", locator->descriptor_file},
+                      {"package_id", locator->expected_package_id}};
         else {
             const auto& player = std::get<BrowsePlayer>(row.source);
             source = {{"kind", "player"},
@@ -227,8 +230,38 @@ std::string EncodeSceneLayout(const SceneLayout& layout) {
                         {"max_distance", row.look.max_distance}}}};
         if (row.placement.snap_to_ground)
             value["snap_to_ground"] = *row.placement.snap_to_ground;
+        if (row.follow != FollowIntent{}) {
+            const auto& f = row.follow;
+            const auto& d = f.distances;
+            const auto& p = f.policy_override;
+            Json follow_json = {
+                {"mode", FollowModeName(f.mode)},
+                {"target", std::to_string(f.target)},
+                {"use_global_policy", f.use_global_policy},
+                {"distances",
+                 {{"stop", d.stop_distance},
+                  {"walk", d.walk_distance},
+                  {"run", d.run_distance},
+                  {"sprint", d.sprint_distance},
+                  {"teleport", d.teleport_distance}}},
+                {"policy",
+                 {{"allow_teleport", p.allow_teleport},
+                  {"no_teleport_in_camera", p.no_teleport_in_camera},
+                  {"keep_across_scene_teleport", p.keep_across_scene_teleport},
+                  {"auto_snap_off_navmesh", p.auto_snap_off_navmesh},
+                  {"avoid_target", p.avoid_target}}}};
+            if (f.slot_offset_x != 0.f || f.slot_offset_z != 0.f)
+                follow_json["slot_offset"] = {{"x", f.slot_offset_x}, {"z", f.slot_offset_z}};
+            value["follow"] = std::move(follow_json);
+        }
+        if (const auto &expression = row.restore.expression_selection)
+            value["expression_selection"] = {
+                {"pose", expression->pose ? Json(*expression->pose) : Json(nullptr)},
+                {"transition_seconds", expression->transition_seconds}};
         if (row.restore.visual_state)
             value["visual_state"] = ProgramSnapshot(*row.restore.visual_state);
+        if (!row.restore.hidden_model_parts.empty())
+            value["hidden_model_parts"] = row.restore.hidden_model_parts;
         if (row.restore.manual_reaction)
             value["visual_reaction"] = {{"source", row.restore.manual_reaction->source},
                                         {"flag", row.restore.manual_reaction->flag},
@@ -244,7 +277,10 @@ std::string EncodeSceneLayout(const SceneLayout& layout) {
                 [](const auto& action) -> Json {
                     using T = std::decay_t<decltype(action)>;
                     if constexpr (std::is_same_v<T, NpcMotion>)
-                        return {{"kind", "npc"}, {"id", action.id}};
+                        return action.package
+                            ? Json{{"kind", "npc_package"}, {"package", action.package->package_id},
+                                   {"key", action.package->action_key}}
+                            : Json{{"kind", "npc"}, {"id", action.id}};
                     else if constexpr (std::is_same_v<T, BattleIdle>)
                         return {{"kind", "battle_idle"}};
                     else if constexpr (std::is_same_v<T, VisualActionKey>)
@@ -273,13 +309,17 @@ std::string EncodeSceneLayout(const SceneLayout& layout) {
                 *row.action);
         out["characters"].push_back(std::move(value));
     }
+    if (!layout.follow_formation_id.empty())
+        out["follow_formation_id"] = layout.follow_formation_id;
     return out.dump(2);
 }
 SceneLayout DecodeSceneLayout(const std::string& text) {
     const auto data = Json::parse(text);
-    Need(data.at("format") == "hksr.scene-layout" && data.at("version") == 1, "unsupported layout format/version");
+    Need(data.at("format") == "hksr.scene-layout" &&
+             (data.at("version") == 1 || data.at("version") == 2), "unsupported layout format/version");
     SceneLayout out;
     out.scene = data.at("scene").get<std::string>();
+    out.follow_formation_id = data.value("follow_formation_id", std::string{});
     Need(data.at("characters").is_array(), "layout characters must be an array");
     for (const auto& item : data.at("characters")) {
         SavedCharacter row;
@@ -290,6 +330,19 @@ SceneLayout DecodeSceneLayout(const std::string& text) {
             row.restore.playback_rate = rate->get<unsigned>();
         }
         row.restore.presentation_phase = item.value("presentation_phase", std::string{});
+        if (const auto parts = item.find("hidden_model_parts"); parts != item.end()) {
+            Need(parts->is_array(), "hidden_model_parts must be an array");
+            row.restore.hidden_model_parts = parts->get<std::set<std::string>>();
+        }
+        if (item.contains("expression_selection")) {
+            Need(data.at("version") == 2, "expression selection requires layout version 2");
+            const auto &expression = item.at("expression_selection");
+            ExpressionSelection selection;
+            if (!expression.at("pose").is_null())
+                selection.pose = expression.at("pose").get<std::string>();
+            selection.transition_seconds = expression.at("transition_seconds").get<float>();
+            row.restore.expression_selection = std::move(selection);
+        }
         if (item.contains("visual_state"))
             row.restore.visual_state = ProgramSnapshot(item.at("visual_state"));
         if (item.contains("visual_reaction")) {
@@ -317,6 +370,11 @@ SceneLayout DecodeSceneLayout(const std::string& text) {
             row.source = BrowseNpc{number(source.at("npc_id"))};
         else if (source.at("kind") == "skin")
             row.source = BrowseSkin{number(source.at("skin_id"))};
+        else if (source.at("kind") == "package") {
+            Need(data.at("version") == 2, "package source requires layout version 2");
+            row.source = PackageLocator{source.at("descriptor_file").get<std::string>(),
+                                        source.at("package_id").get<std::string>()};
+        }
         else {
             Need(source.at("kind") == "player", "unsupported layout source");
             BrowsePlayer player{
@@ -332,9 +390,53 @@ SceneLayout DecodeSceneLayout(const std::string& text) {
         const auto& look = item.at("look");
         row.look = {Look(look.at("mode").get<std::string>()), Id(look.at("target")), Position(look.at("point"))};
         row.look.max_distance = look.value("max_distance", 0.0f);
+        if (item.contains("follow")) {
+            const auto& f = item.at("follow");
+            const auto mode = f.at("mode").get<std::string>();
+            if (mode == "disabled")
+                row.follow.mode = FollowMode::Disabled;
+            else if (mode == "player")
+                row.follow.mode = FollowMode::Player;
+            else if (mode == "instance")
+                row.follow.mode = FollowMode::Instance;
+            else
+                throw std::invalid_argument("unsupported saved follow mode");
+            row.follow.target = f.contains("target") ? Id(f.at("target")) : 0;
+            row.follow.use_global_policy = f.value("use_global_policy", true);
+            if (f.contains("distances")) {
+                const auto& d = f.at("distances");
+                row.follow.distances.stop_distance = d.value("stop", row.follow.distances.stop_distance);
+                row.follow.distances.walk_distance = d.value("walk", row.follow.distances.walk_distance);
+                row.follow.distances.run_distance = d.value("run", row.follow.distances.run_distance);
+                row.follow.distances.sprint_distance = d.value("sprint", row.follow.distances.sprint_distance);
+                row.follow.distances.teleport_distance = d.value("teleport", row.follow.distances.teleport_distance);
+            }
+            if (f.contains("policy")) {
+                const auto& p = f.at("policy");
+                row.follow.policy_override.allow_teleport =
+                    p.value("allow_teleport", row.follow.policy_override.allow_teleport);
+                row.follow.policy_override.no_teleport_in_camera =
+                    p.value("no_teleport_in_camera", row.follow.policy_override.no_teleport_in_camera);
+                row.follow.policy_override.keep_across_scene_teleport =
+                    p.value("keep_across_scene_teleport", row.follow.policy_override.keep_across_scene_teleport);
+                row.follow.policy_override.auto_snap_off_navmesh =
+                    p.value("auto_snap_off_navmesh", row.follow.policy_override.auto_snap_off_navmesh);
+                row.follow.policy_override.avoid_target =
+                    p.value("avoid_target", row.follow.policy_override.avoid_target);
+            }
+            if (f.contains("slot_offset")) {
+                const auto& o = f.at("slot_offset");
+                row.follow.slot_offset_x = o.value("x", 0.0f);
+                row.follow.slot_offset_z = o.value("z", 0.0f);
+            }
+        }
         if (item.contains("action")) {
             const auto& a = item.at("action");
-            if (a.at("kind") == "npc")
+            if (a.at("kind") == "npc_package") {
+                NpcMotion motion;
+                motion.package = NpcPackageSelection{a.at("package").get<std::string>(), a.at("key").get<std::string>()};
+                row.action = std::move(motion);
+            } else if (a.at("kind") == "npc")
                 row.action = NpcMotion{number(a.at("id"))};
             else if (a.at("kind") == "battle_idle")
                 row.action = BattleIdle{};

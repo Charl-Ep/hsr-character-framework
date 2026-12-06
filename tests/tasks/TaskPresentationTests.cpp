@@ -3,7 +3,7 @@
 #include <hksr/model/ModelAccess.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
 #include <hksr/framework/presentation/timeline/VisualTimelines.hpp>
-#include <hksr/presentation/PresentationBindings.hpp>
+#include <hksr/bindings/PresentationBindings.hpp>
 #include <hksr/framework/tasks/TaskCatalog.hpp>
 #include "../../src/serialization/AnimationParameterCodec.hpp"
 #include <nlohmann/json.hpp>
@@ -898,7 +898,7 @@ void Movements() {
     // A user placement wins over both the active graph and this execution's
     // later return-to-origin. The body is not interrupted by motion withdrawal.
     Fixture repositioned;
-    MovementPlacementIntent intent;
+    ActorMovementController intent;
     const auto captured = intent.Epoch();
     auto motion = std::make_shared<api::MovementRequestStatus>();
     motion->accepted = motion->started = true;
@@ -1037,7 +1037,7 @@ void Movements() {
     Check(missing.Drained() && missing.Status().reason == TaskExitReason::Failed);
 }
 void MovementInputs() {
-    MovementPlacementIntent placement;
+    ActorMovementController placement;
     const auto before = placement.Epoch();
     api::MovementRequestStatus owned;
     owned.accepted = owned.started = true;

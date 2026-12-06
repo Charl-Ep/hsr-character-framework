@@ -176,10 +176,13 @@ void FrameworkHost::ReadControllerActions(const api::WorldFrame& frame) {
     }
 }
 void FrameworkHost::ReadNpcActions(std::uint64_t id, const api::WorldFrame& frame) {
-    auto& browser = Browser();
     const auto* session = characters_->Active(id, frame);
     if (!session)
         throw std::runtime_error("selected character has no active instance in this world");
+    if (session->Plan().package.UsesIndependentClips()) {
+        npc_actions_.erase(id);
+        return;
+    }
     const auto& npc = session->Character().Creation();
     api::EntityToken owner;
     for (const auto& receipt : npc.entities)
@@ -194,7 +197,8 @@ void FrameworkHost::ReadNpcActions(std::uint64_t id, const api::WorldFrame& fram
     const auto component = services_->NpcMotionComponent(owner, frame.world);
     auto out = std::make_shared<CharacterNpcActions>();
     out->creation = characters_->Status(id).creations;
-    out->source = browser.NpcMotions(component);
+    out->source = Browser().NpcMotions(component);
     npc_actions_[id] = std::move(out);
+    characters_->InvalidateNpcMotionSource(id);
 }
 }

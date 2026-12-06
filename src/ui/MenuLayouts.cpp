@@ -45,7 +45,7 @@ void Menu::Layouts(ApplicationService& host, const ApplicationSnapshot& snapshot
                                ? UiText::LayoutSaved
                                : UiText::LayoutUnsaved));
                 auto post = [&](LayoutOperation op, const std::string& name = {}, bool overwrite = false) {
-                    host.Post(LayoutCommand{op, name, overwrite, scene});
+                    Post(host, LayoutCommand{op, name, overwrite, scene});
                 };
                 auto confirm = [&](LayoutOperation op, const std::string& name) {
                     layout_confirm_ = op;

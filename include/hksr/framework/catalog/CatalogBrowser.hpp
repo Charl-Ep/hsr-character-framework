@@ -2,7 +2,6 @@
 #include <hksr/framework/catalog/CatalogSnapshot.hpp>
 #include <hksr/framework/catalog/SourceCatalog.hpp>
 #include <hksr/framework/catalog/ActionCatalog.hpp>
-#include <hksr/framework/character/CharacterPlan.hpp>
 #include <hksr/framework/catalog/ActionSelection.hpp>
 #include <hksr/framework/presentation/playback/PoseRequests.hpp>
 #include <hksr/framework/presentation/reactions/ReactionPolicy.hpp>
@@ -30,6 +29,11 @@ struct CatalogReaders {
     std::function<std::shared_ptr<api::CharacterSkin>(std::uint32_t)> prepare_skin;
     std::function<api::TextInput()> text_language;
     std::function<api::CharacterDisplayName(api::CharacterNameKind, std::uint32_t)> display_name;
+    std::function<api::AdventureExpressionSources(const std::string&)> expressions;
+};
+struct PreparedSourceRequest {
+    PreparedSource prepared;
+    BrowseSource intent;
 };
 // Official-thread coordinator. Construction and selection do not call the
 // engine. UI receives immutable values, never game objects or query callbacks.
@@ -57,8 +61,7 @@ class CatalogBrowser {
     std::optional<PoseCommand> ResolvePose(const std::vector<ActionSourceRoot>&, const PoseSelection&);
     std::optional<HitCatalogInputs> ResolveHitInputs(const std::string& source, bool visuals);
     std::optional<api::VisualReactionInput> ResolveDeathNames(const std::string& source);
-    CharacterPlan Plan(std::uint64_t request, std::shared_ptr<const ModelAssetInput> payload = {},
-                       std::string look = {}) const;
+    PreparedSourceRequest Prepared(std::uint64_t request) const;
     std::shared_ptr<const CatalogSnapshot> Snapshot() const {
         return snapshot_;
     }

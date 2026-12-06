@@ -1,18 +1,125 @@
 #include <hksr/framework/character/SceneCharacters.hpp>
 #include <hksr/framework/character/ControlSubmission.hpp>
+#include <hksr/framework/character/LocomotionActionFilter.hpp>
 #include <hksr/framework/presentation/movement/VisualMovement.hpp>
 #include <stdexcept>
 #include <cmath>
 #include <chrono>
+#include <set>
+#include <algorithm>
 
 namespace hksr::framework {
+void SceneCharacters::SetModelPartVisible(std::uint64_t id, std::uint64_t creation, std::string_view renderer,
+                                         bool visible, const api::WorldFrame& frame) {
+    auto& entry = Edit(id);
+    if (!Active(id, frame) || entry.active->creation != creation)
+        throw std::runtime_error("model part belongs to another character creation");
+    auto hidden = entry.restore.hidden_model_parts;
+    if (visible)
+        hidden.erase(std::string(renderer));
+    else
+        hidden.emplace(renderer);
+    entry.active->session->SetModelPartVisible(renderer, visible);
+    entry.restore.hidden_model_parts = std::move(hidden);
+}
+void SceneCharacters::SelectExpression(std::uint64_t id, ExpressionSelection selection) {
+    auto &entry = Edit(id);
+    if (!entry.plan.expression_profile)
+        throw std::runtime_error(entry.plan.expression_error.empty()
+                                     ? "character has no loaded expression profile"
+                                     : entry.plan.expression_error);
+    if (!std::isfinite(selection.transition_seconds) || selection.transition_seconds < 0 ||
+        (selection.pose && (selection.pose->empty() || selection.pose->find('\0') != std::string::npos)))
+        throw std::invalid_argument("invalid expression pose/transition");
+    if (entry.active) {
+        std::string error;
+        if (!entry.active->session->RequestExpression(selection, error))
+            throw std::runtime_error(error);
+    } else if (selection.pose) {
+        const auto &choices = entry.plan.expression_profile->choices;
+        if (std::none_of(choices.begin(), choices.end(),
+                         [&](const auto &choice) { return choice.id == *selection.pose; }))
+            throw std::runtime_error("expression choice is not prepared for this inactive instance");
+    }
+    entry.restore.expression_selection = std::move(selection); // process memory, independent of body action
+}
 namespace {
-void NormalizeRestorePhase(const CharacterPlan& plan, CharacterRestoreState& restore) {
+std::shared_ptr<const NpcActionLibrary> EffectiveNpcActionLibrary(
+    const std::shared_ptr<const NpcActionLibrary>& global_library,
+    const std::shared_ptr<const NpcActionPackage>& local_actions) {
+    if (!local_actions)
+        return global_library;
+    auto merged = global_library ? std::make_shared<NpcActionLibrary>(*global_library)
+                                 : std::make_shared<NpcActionLibrary>();
+    merged->packages[local_actions->id] = local_actions;
+    return merged;
+}
+} // namespace
+std::uint64_t SceneCharacters::PublishNpcActionPackages(std::shared_ptr<const NpcActionLibrary> library) {
+    if (closing_)
+        throw std::logic_error("character registry is closing");
+    auto next = library ? std::make_shared<NpcActionLibrary>(*library) : std::make_shared<NpcActionLibrary>();
+    next->revision = npc_action_library_->revision + 1;
+    npc_action_library_ = std::move(next);
+    for (auto &[id, entry] : entries_) {
+        (void)id;
+        entry.plan.npc_action_library = EffectiveNpcActionLibrary(
+            npc_action_library_, entry.plan.local_actions); // prospective choices only; active intents pin inputs
+    }
+    return npc_action_library_->revision;
+}
+void SceneCharacters::CheckNpcPackageSelection(const NpcPackageSelection &selection) const {
+    CheckNpcPackageSelection(selection, *npc_action_library_);
+}
+void SceneCharacters::CheckNpcPackageSelection(const NpcPackageSelection &selection,
+                                               const NpcActionLibrary &library) const {
+    const auto package = library.packages.find(selection.package_id);
+    if (package == library.packages.end())
+        throw std::runtime_error("NPC action package is not installed: " + selection.package_id);
+    if (!package->second->actions.count(selection.action_key))
+        throw std::runtime_error("NPC package action is not defined: " + selection.action_key);
+}
+ActionRequest SceneCharacters::BindNpcMotion(ActionRequest request, const CharacterPlan& plan) const {
+    if (auto *npc = std::get_if<NpcMotion>(&request); npc && npc->package) {
+        npc->definition.reset();
+        const auto& library = plan.npc_action_library ? *plan.npc_action_library : *npc_action_library_;
+        const auto package = library.packages.find(npc->package->package_id);
+        if (package != library.packages.end()) {
+            npc->definition = package->second;
+            const auto action = npc->definition->actions.find(npc->package->action_key);
+            if (action != npc->definition->actions.end() && !action->second.character_package.empty() &&
+                action->second.character_package != plan.package.id)
+                throw std::runtime_error("NPC package action belongs to another character package");
+        }
+    }
+    return request;
+}
+void SceneCharacters::InvalidateNpcMotionSource(std::uint64_t id) {
+    auto &entry = entries_.at(id);
+    if (entry.active)
+        entry.active->session->InvalidateNpcMotionSource();
+}
+void SceneCharacters::InvalidateNpcMotionSources() {
+    for (auto &[id, entry] : entries_) {
+        (void)id;
+        if (entry.active)
+            entry.active->session->InvalidateNpcMotionSource();
+    }
+}
+namespace {
+void CanonicalNpcSelection(ActionRequest &request) {
+    if (auto *npc = std::get_if<NpcMotion>(&request)) {
+        npc->definition.reset();
+        if (npc->package)
+            npc->id = 0;
+    }
+}
+void NormalizeRestorePhase(const CharacterPlan &plan, CharacterRestoreState &restore) {
     PresentationState phase;
     phase.Configure(plan.presentation_profile, restore.presentation_phase);
     restore.presentation_phase = phase.Phase();
 }
-}
+} // namespace
 void SceneCharacters::ConfigurePrograms(VisualProgramLibrary programs, VisualProgramProviders providers) {
     PublishTaskCatalogs(std::move(programs.catalogs));
     for (auto& [source, input] : programs.sources)
@@ -38,7 +145,8 @@ std::uint64_t SceneCharacters::PublishTaskCatalogs(TaskCatalogInputs catalogs) {
     task_catalog_revision_ = revision;
     return revision;
 }
-void SceneCharacters::BindProfile(CharacterPlan& plan) const {
+void SceneCharacters::BindProfile(CharacterPlan &plan) const {
+    plan.npc_action_library = EffectiveNpcActionLibrary(npc_action_library_, plan.local_actions);
     if (!plan.visual_program)
         for (const auto& root : plan.action_sources) {
             const auto found = programs_.sources.find(root.source.path);
@@ -66,6 +174,7 @@ VisualProgramBindings SceneCharacters::BindProgram(std::uint64_t id, const Chara
         return bindings;
     bindings.character = id;
     bindings.task_contexts = task_contexts_;
+    bindings.participant_watcher = task_contexts_;
     bindings.providers = program_providers_;
     bindings.placement_intent = entries_.at(id).placement_intent;
     bindings.pending_placement = [this, id]() -> std::optional<api::PlacementSnapshot> {
@@ -196,8 +305,22 @@ std::uint64_t SceneCharacters::Add(std::string scene, CharacterPlan plan, std::o
     entry.plan = std::move(plan);
     entry.restore = std::move(restore);
     if (entry.plan.visual_program)
-        entry.placement_intent = std::make_shared<MovementPlacementIntent>();
+        entry.placement_intent = std::make_shared<ActorMovementController>();
+    if (action) {
+        CanonicalNpcSelection(action->request);
+        // A layout can still contain an old movement action removed from an installed action package.
+        if (const auto* npc = std::get_if<NpcMotion>(&action->request);
+            npc && npc->package && IsLocomotionPrimitiveName(npc->package->action_key)) {
+            const auto& library = entry.plan.npc_action_library ? *entry.plan.npc_action_library : *npc_action_library_;
+            const auto package = library.packages.find(npc->package->package_id);
+            if (package != library.packages.end() &&
+                !package->second->actions.count(npc->package->action_key))
+                action.reset();
+        }
+    }
     entry.action = std::move(action);
+    if (entry.active && entry.active->interaction)
+        entry.active->interaction->action = false;
     if (entry.restore.task_selection) {
         if (entry.action)
             throw std::invalid_argument("a character cannot restore an action and a task simultaneously");
@@ -211,9 +334,47 @@ std::uint64_t SceneCharacters::Add(std::string scene, CharacterPlan plan, std::o
     entries_.emplace(next_, std::move(entry));
     return next_;
 }
-std::uint64_t SceneCharacters::Select(std::uint64_t id, PlacedAction action) {
+void SceneCharacters::ReturnToDefaultState(std::uint64_t id) {
     auto& entry = Edit(id);
-    if (const auto* selected = std::get_if<ProgramAction>(&action.request)) {
+    const bool had_action = entry.action.has_value();
+    const bool had_task = entry.intent_owner == Entry::IntentOwner::Task || entry.pending_task.has_value() ||
+                          entry.restore.task_selection.has_value();
+    entry.action.reset();
+    entry.action_intent = ++entry.next_action;
+    entry.intent_owner = Entry::IntentOwner::Action;
+    entry.restore.task_selection.reset();
+    entry.pending_task.reset();
+    entry.pending_task_finish = false;
+    ++entry.task_revision;
+    entry.task_preparation_error.clear();
+    entry.action_error.clear();
+    entry.visual_restore_error.clear();
+    if (entry.active && entry.active->revision == entry.revision) {
+        if (entry.active->follow) {
+            entry.active->follow->braking_for_action = false;
+            entry.active->follow->brake_elapsed = 0.f;
+        }
+        const auto* handoff = entry.active->session->Handoff();
+        const bool non_exploration = handoff && handoff->Status().ready_domain != ActionDomain::Exploration;
+        if (had_action || had_task || non_exploration) {
+            entry.active->session->SupersedeQueuedAction();
+            entry.return_to_default_pending = true;
+            SubmitAction(entry);
+        } else {
+            entry.return_to_default_pending = false;
+        }
+    } else {
+        entry.return_to_default_pending = false;
+    }
+}
+std::uint64_t SceneCharacters::Select(std::uint64_t id, PlacedAction action) {
+    auto &entry = Edit(id);
+    CanonicalNpcSelection(action.request);
+    if (IsDefaultExplorationAction(action)) {
+        ReturnToDefaultState(id);
+        return entry.action_intent;
+    }
+    if (const auto *selected = std::get_if<ProgramAction>(&action.request)) {
         const auto input = entry.plan.visual_program;
         if (action.domain != ActionDomain::Battle || !input || !input->program ||
             input->program->id != selected->program || !input->program->actions.count(selected->action))
@@ -224,6 +385,7 @@ std::uint64_t SceneCharacters::Select(std::uint64_t id, PlacedAction action) {
     entry.intent_owner = Entry::IntentOwner::Action;
     entry.restore.task_selection.reset();
     entry.pending_task.reset();
+    entry.return_to_default_pending = false;
     ++entry.task_revision;
     entry.task_preparation_error.clear();
     entry.action_error.clear();
@@ -267,8 +429,9 @@ TaskControlResult SceneCharacters::ControlTask(std::uint64_t id, std::uint64_t c
         ++entry.task_revision;
         entry.task_preparation_error.clear();
         entry.intent_owner = Entry::IntentOwner::Task;
+        entry.return_to_default_pending = false;
         entry.active->session->SupersedeQueuedAction();
-        if (auto submitted = SubmitTask(entry))
+        if (auto submitted = SubmitTask(entry, &frame))
             return *submitted;
         queried.preparing = entry.pending_task ? std::optional<TaskKey>(entry.pending_task->task) : std::nullopt;
         queried.preparation_error = entry.task_preparation_error;
@@ -309,13 +472,15 @@ bool SceneCharacters::PrepareDomain(Entry& entry, ActionDomain domain) {
     }
     return true;
 }
-std::optional<TaskControlResult> SceneCharacters::SubmitTask(Entry& entry) {
+std::optional<TaskControlResult> SceneCharacters::SubmitTask(Entry& entry, const api::WorldFrame* frame) {
     if (!entry.pending_task || !entry.active || closing_ || !entry.status.enabled ||
         entry.active->revision != entry.revision)
         return {};
     const auto serial = entry.task_revision, creation = entry.status.creations;
     const auto selection = *entry.pending_task;
     try {
+        if (!EnsureMovementStoppedForAction(entry, frame))
+            return {};
         if (!PrepareDomain(entry, entry.plan.visual_program->tasks->domain))
             return {};
         if (serial != entry.task_revision || creation != entry.status.creations || !entry.active || closing_ ||
@@ -343,20 +508,45 @@ std::optional<TaskControlResult> SceneCharacters::SubmitTask(Entry& entry) {
         return {};
     }
 }
-void SceneCharacters::SubmitAction(Entry& entry) {
-    if (entry.intent_owner == Entry::IntentOwner::Task || !entry.action || !entry.active || closing_ ||
-        !entry.status.enabled || entry.active->revision != entry.revision ||
-        entry.active->action_intent == entry.action_intent || !entry.action_error.empty())
+void SceneCharacters::SubmitAction(Entry& entry, const api::WorldFrame* frame) {
+    if (entry.intent_owner == Entry::IntentOwner::Task || !entry.active || closing_ ||
+        !entry.status.enabled || entry.active->revision != entry.revision || !entry.action_error.empty())
+        return;
+    if (entry.return_to_default_pending) {
+        const auto intent = entry.action_intent;
+        const auto creation = entry.status.creations;
+        try {
+            if (!PrepareDomain(entry, ActionDomain::Exploration))
+                return;
+            if (entry.action_intent != intent || entry.status.creations != creation || !entry.active || closing_ ||
+                !entry.status.enabled || entry.active->revision != entry.revision)
+                return;
+            entry.active->session_action =
+                entry.active->session->Queue(ActionDomain::Exploration, DefaultIdleAction(entry));
+            entry.active->action_intent = entry.action_intent;
+            entry.return_to_default_pending = false;
+        } catch (const std::exception& error) {
+            if (entry.action_intent == intent) {
+                entry.action_error = error.what();
+                entry.return_to_default_pending = false;
+            }
+        }
+        return;
+    }
+    if (!entry.action || entry.active->action_intent == entry.action_intent)
         return;
     const auto intent = entry.action_intent;
     const auto creation = entry.status.creations;
     try {
+        if (!EnsureMovementStoppedForAction(entry, frame))
+            return;
         if (!PrepareDomain(entry, entry.action->domain))
             return;
         if (entry.action_intent != intent || entry.status.creations != creation || !entry.active || closing_ ||
             !entry.status.enabled || entry.active->revision != entry.revision)
             return;
-        entry.active->session_action = entry.active->session->Queue(entry.action->domain, entry.action->request);
+        entry.active->session_action =
+            entry.active->session->Queue(entry.action->domain, BindNpcMotion(entry.action->request, entry.plan));
         entry.active->action_intent = entry.action_intent;
     } catch (const std::exception& error) {
         if (entry.action_intent == intent)
@@ -371,6 +561,11 @@ std::shared_ptr<const ControlSubmission> SceneCharacters::Place(std::uint64_t id
     auto submission = std::make_shared<ControlSubmission>();
     submission->Bind(entry.status.creations,
                      entry.active->controls->Place(pose.position, pose.rotation, relative, pose.snap_to_ground));
+    if (entry.active->follow) {
+        entry.active->follow->controller.Reset();
+        if (entry.active->follow->navigation)
+            entry.active->follow->navigation->Stop();
+    }
     if (entry.placement_intent)
         entry.placement_intent->Reposition();
     if (pose.snap_to_ground)
@@ -445,13 +640,14 @@ void SceneCharacters::ReplacePlan(std::uint64_t id, CharacterPlan plan, Characte
     entry.visual_restore_error.clear();
     ++entry.revision;
     entry.pending_task.reset();
+    entry.return_to_default_pending = false;
     ++entry.task_revision;
     entry.task_preparation_error.clear();
     BindProfile(entry.plan);
     NormalizeRestorePhase(entry.plan, restore);
     entry.restore = std::move(restore);
     entry.intent_owner = entry.restore.task_selection ? Entry::IntentOwner::Task : Entry::IntentOwner::Action;
-    entry.placement_intent = entry.plan.visual_program ? std::make_shared<MovementPlacementIntent>() : nullptr;
+    entry.placement_intent = entry.plan.visual_program ? std::make_shared<ActorMovementController>() : nullptr;
     entry.status.error.clear();
 }
 SceneCharacters::Entry& SceneCharacters::Edit(std::uint64_t id) {
@@ -476,6 +672,14 @@ void SceneCharacters::Delete(std::uint64_t id) {
             disabled.mode = LookMode::Disabled;
             Look(item.first, disabled);
         }
+    for (auto& item : entries_)
+        if (!item.second.status.deleting && item.second.follow.mode == FollowMode::Instance &&
+            item.second.follow.target == id) {
+            auto updated = item.second.follow;
+            updated.mode = FollowMode::Disabled;
+            updated.target = 0;
+            SetFollow(item.first, updated);
+        }
 }
 void SceneCharacters::Shutdown() {
     closing_ = true;
@@ -491,6 +695,7 @@ void SceneCharacters::Retire(Entry& entry) {
     if (!entry.status.deleting && entry.active->revision == entry.revision)
         SaveVisualState(entry);
     entry.pending_task.reset();
+    entry.return_to_default_pending = false;
     ++entry.task_revision;
     entry.intent_owner = entry.restore.task_selection ? Entry::IntentOwner::Task : Entry::IntentOwner::Action;
     if (entry.active->controls) {
@@ -508,6 +713,11 @@ void SceneCharacters::Retire(Entry& entry) {
             entry.placement.rotation = pose.rotation;
         }
         entry.active->controls->Cancel();
+    }
+    if (entry.active->follow) {
+        entry.active->follow->controller.Reset();
+        if (entry.active->follow->navigation)
+            entry.active->follow->navigation->Stop();
     }
     entry.active->session->Remove();
     entry.retired.push_back(std::move(*entry.active));
@@ -540,6 +750,10 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
             ++it;
     }
     const auto ids = Ids(); // synchronous callbacks can Add, but not extend this delivery's batch
+    std::optional<api::PlacementSnapshot> interaction_player;
+    std::optional<FormationFramePlan> formation_plan;
+    std::vector<std::pair<std::uint64_t, api::Position3>> follower_positions;
+    PrepareFollowFormationFrame(frame, scene, interaction_player, formation_plan, follower_positions);
     const bool address_available = scene && !scene->key.empty() && scene->incarnation;
     const bool can_create = !closing_ && address_available && frame.world && frame.manager.read.returned &&
                             frame.manager.value && frame.disposing.read.returned && !frame.disposing.value &&
@@ -576,8 +790,10 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
             api::OperationTrace timing("character.retire", id, it->creation, frame.sequence,
                                        it->session->Plan().package.id.c_str(), timing_enabled_ ? timing_ : disabled);
             const bool controls_closed = !it->controls || it->controls->Close(frame);
+            const bool follow_closed = !it->follow || !it->follow->navigation || it->follow->navigation->Close(frame);
+            const bool interaction_closed = ServiceInteractionSounds(it->interaction.get(), false);
             advance(*it);
-            if (it->session->Status().closed && controls_closed)
+            if (it->session->Status().closed && controls_closed && follow_closed && interaction_closed)
                 it = entry.retired.erase(it);
             else
                 ++it;
@@ -591,8 +807,8 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
                 entry.pending_task.reset();
                 ++entry.task_revision;
             } else
-                SubmitTask(entry);
-            SubmitAction(entry);
+                SubmitTask(entry, &frame);
+            SubmitAction(entry, &frame);
             advance(*entry.active);
             if (entry.active->revision == entry.revision)
                 entry.restore.playback_rate = entry.active->session->PlaybackRate();
@@ -605,12 +821,26 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
             if (entry.intent_owner == Entry::IntentOwner::Action && entry.active->revision == entry.revision &&
                 entry.active->action_intent == entry.action_intent) {
                 const auto action = entry.active->session->ActionStatus();
-                if (action && action->request == entry.active->session_action && action->settled_successor)
-                    entry.action = action->settled_successor;
+                if (action && action->request == entry.active->session_action && action->settled_successor) {
+                    if (IsDefaultExplorationAction(*action->settled_successor))
+                        entry.action.reset();
+                    else
+                        entry.action = action->settled_successor;
+                }
             }
             if (entry.active->session->Status().closed)
                 Retire(entry);
             else if (entry.active->controls) {
+                const auto* handoff = entry.active->session->Handoff();
+                const bool pending_action =
+                    entry.pending_task || entry.return_to_default_pending ||
+                    (entry.intent_owner == Entry::IntentOwner::Action && entry.action &&
+                     entry.active->action_intent != entry.action_intent);
+                const bool ready = handoff && handoff->Status().phase == HandoffPhase::Ready && !pending_action;
+                ServiceInteraction(entry, frame, ready && here && frame.world == entry.active->world, interaction_player);
+                ServiceAutoGaze(entry, frame, ready && here && frame.world == entry.active->world, interaction_player);
+                ServiceFollow(entry, frame, ready && here && frame.world == entry.active->world, interaction_player,
+                              formation_plan, follower_positions);
                 api::GameEntity* target = nullptr;
                 if (entry.look.mode == LookMode::Player && player_)
                     target = player_(frame);
@@ -618,13 +848,16 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
                     if (const auto* other = Active(entry.look.target, frame))
                         target = other->Character().Creation().factory.entity;
                 }
-                const auto* handoff = entry.active->session->Handoff();
-                const bool pending_action =
-                    entry.pending_task || (entry.intent_owner == Entry::IntentOwner::Action && entry.action &&
-                                           entry.active->action_intent != entry.action_intent);
-                const bool ready = handoff && handoff->Status().phase == HandoffPhase::Ready && !pending_action;
+                const bool placing = entry.active->controls->Status().placement_pending;
                 entry.active->controls->Service(frame, appearance, target, ready);
                 const auto& live = entry.active->controls->Status();
+                if (placing && !live.placement_pending && live.placement_phase == api::PlacementPhase::Applied) {
+                    try {
+                        entry.active->session->Character().ResetSecondaryMotionAfterPlacement();
+                    } catch (const std::exception& error) {
+                        entry.status.error = error.what();
+                    }
+                }
                 if (ready && live.live.ready && !live.placement_pending &&
                     live.placement_phase != api::PlacementPhase::Failed) {
                     entry.placement.position = live.live.position;
@@ -672,12 +905,18 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
             }
             if (entry.action && entry.action_error.empty()) {
                 entry.active->session_action =
-                    entry.active->session->Queue(entry.action->domain, entry.action->request);
+                    entry.active->session->Queue(entry.action->domain,
+                                                 BindNpcMotion(entry.action->request, entry.plan));
                 entry.active->action_intent = entry.action_intent;
             }
             {
                 api::OperationSpan span("character.factory");
-                create_(*entry.active->session, frame, SceneCreation{id, entry.placement});
+                if (const auto& direct = entry.plan.direct_visual)
+                    entry.active->session->Create(api::VisualActorCreateInput{
+                        frame.world, frame.manager.value, nullptr, nullptr, direct->freestyle_character,
+                        direct->freestyle_config, entry.placement.position, entry.placement.rotation, {}}, appearance);
+                else
+                    create_(*entry.active->session, frame, SceneCreation{id, entry.placement});
             }
             if (entry.active->session->Status().phase == SessionPhase::Failed) {
                 entry.failed_revision = entry.attempted_revision;
@@ -756,6 +995,86 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
 SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
     const auto& entry = entries_.at(id);
     auto out = entry.status;
+    if (entry.active && entry.active->interaction)
+        out.interaction = entry.active->interaction->view;
+    if (entry.plan.expression_profile || entry.plan.package.expression_profile ||
+        !entry.plan.expression_error.empty()) {
+        out.expression.emplace();
+        out.expression->native.phase = api::ExpressionProfilePhase::Waiting;
+        if (entry.plan.expression_profile)
+            out.expression->choices = entry.plan.expression_profile->choices;
+        if (entry.restore.expression_selection) {
+            out.expression->requested_default = !entry.restore.expression_selection->pose;
+            if (entry.restore.expression_selection->pose)
+                out.expression->requested_pose = *entry.restore.expression_selection->pose;
+        }
+        if (!entry.plan.expression_error.empty()) {
+            out.expression->native.phase = api::ExpressionProfilePhase::Failed;
+            out.expression->native.errors = {entry.plan.expression_error};
+        }
+        if (entry.active) {
+            if (const auto *runtime = entry.active->session->Character().Expression())
+                out.expression = runtime->Status();
+        }
+    }
+    std::set<std::string> material_diagnostics;
+    const auto drain = [&](const api::MaterialDrainResult &result, const std::string &label) {
+        if (result.phase == api::MaterialDrainPhase::Retained)
+            material_diagnostics.insert(label + ": private material consumers retained (materials=" +
+                                        std::to_string(result.retained_materials) +
+                                        ", textures=" + std::to_string(result.retained_textures) + ")");
+        if (result.phase == api::MaterialDrainPhase::Unknown && result.errors.empty())
+            material_diagnostics.insert(label + ": private material consumer scope unobserved");
+        for (const auto &error : result.errors)
+            material_diagnostics.insert(label + ": " + error);
+    };
+    const auto diagnostics = [&](const CharacterInstance &character) {
+        if (const auto *appearance = character.AppearanceConsumer()) {
+            if (const auto *active = appearance->Active()) {
+                drain(active->Status().material_consumers, "appearance");
+                for (const auto &error : active->Status().resources.result.errors)
+                    material_diagnostics.insert("appearance assets: " + error);
+            }
+            for (std::size_t i = 0; i < appearance->Status().retiring; ++i)
+                if (const auto *old = appearance->Retiring(i))
+                    drain(old->Status().material_consumers, "retiring appearance");
+        }
+        if (const auto *overlay = character.AlternatePayload()) {
+            if (const auto *active = overlay->Active()) {
+                drain(active->material_consumers, "overlay");
+                for (const auto &error : active->preparation.result.errors)
+                    material_diagnostics.insert("overlay assets: " + error);
+            }
+            for (std::size_t i = 0; i < overlay->Status().retiring; ++i)
+                if (const auto *old = overlay->Retiring(i))
+                    drain(old->material_consumers, "retiring overlay");
+        }
+    };
+    if (entry.active)
+        diagnostics(entry.active->session->Character());
+    for (const auto &old : entry.retired)
+        diagnostics(old.session->Character());
+    for (const auto &error : material_diagnostics) {
+        if (!out.error.empty())
+            out.error += "; ";
+        out.error += error;
+    }
+    out.npc_action_library = entry.plan.npc_action_library;
+    out.local_actions_id = entry.plan.local_actions ? entry.plan.local_actions->id : std::string{};
+    out.action_package_errors.clear();
+    if (!entry.plan.local_actions_error.empty())
+        out.action_package_errors.push_back("local actions (" + entry.plan.package.actions_file + "): " +
+                                            entry.plan.local_actions_error);
+    for (const auto &package : entry.plan.package.action_packages) {
+        const auto library = out.npc_action_library;
+        if (!library || !library->packages.count(package)) {
+            const auto reason =
+                library ? library->package_errors.find(package) : npc_action_library_->package_errors.end();
+            out.action_package_errors.push_back(
+                "NPC action package " + package + ": " +
+                (library && reason != library->package_errors.end() ? reason->second : "not installed"));
+        }
+    }
     std::shared_ptr<CharacterTaskStatus> task_view;
     out.transient = entry.plan.persistence == CharacterPersistence::Session;
     out.active = entry.active.has_value();
@@ -769,6 +1088,18 @@ SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
     out.package = entry.plan.package;
     out.placement = entry.placement;
     out.look = entry.look;
+    if (entry.active && entry.active->follow) {
+        out.follow = entry.active->follow->status;
+        out.follow.intent = entry.follow;
+        out.follow.effective_policy = entry.follow.EffectivePolicy(global_follow_policy_);
+    } else {
+        out.follow.intent = entry.follow;
+        out.follow.effective_policy = entry.follow.EffectivePolicy(global_follow_policy_);
+        out.follow.backend = FollowBackendKind::Exploration;
+        out.follow.phase =
+            entry.follow.mode == FollowMode::Disabled ? FollowPhase::Disabled : FollowPhase::Waiting;
+        out.follow.gait = "idle";
+    }
     out.playback_rate = entry.restore.playback_rate;
     out.skin_id = entry.plan.skin ? entry.plan.skin->Status().skin_id : 0;
     if (const auto input = entry.plan.visual_program; input && input->program) {
@@ -805,6 +1136,8 @@ SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
         out.playback_rate = entry.active->session->PlaybackRate();
         out.playback_error = out.session->playback_error;
         const auto& character = entry.active->session->Character();
+        if (const auto* segment = character.ContactStatus())
+            out.segment_contact = *segment;
         const auto& npc = character.Creation();
         if (npc.create_returned && !npc.removal_requested && !npc.closed && out.active_revision == out.revision) {
             for (const auto& receipt : npc.entities)
@@ -822,6 +1155,9 @@ SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
                 out.creation_ready = out.creation_ready && visual->Active() && visual->Active()->Slot().adopted &&
                                      visual->Active()->Slot().supply.returned;
         }
+        if (out.creation_ready)
+            if (const auto* parts = character.ModelParts())
+                out.model_parts = *parts;
         if (const auto* outfit = entry.active->session->Character().Outfit())
             out.outfit = *outfit;
         for (const auto& error : entry.active->session->Character().Status().errors) {
@@ -872,14 +1208,12 @@ SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
         if (const auto* appearance = entry.active->session->Character().AppearanceConsumer()) {
             if (const auto* visual = appearance->Active()) {
                 const auto& look = visual->Look();
-                out.look_support = look.existing       ? "模型已有注视支持"
-                                   : look.prepared     ? "官方 NPC 注视配置已映射"
-                                   : look.not_authored ? "NPC 源未提供普通注视组件"
-                                                       : "注视配置尚未准备完成";
-                for (const auto& error : look.errors)
-                    out.look_support += "; " + error;
-                if (!appearance->Status().look_source.empty())
-                    out.look_support += "; source=" + appearance->Status().look_source;
+                out.look_support.kind = look.existing       ? LookSupportKind::Existing
+                                        : look.prepared     ? LookSupportKind::Prepared
+                                        : look.not_authored ? LookSupportKind::NotAuthored
+                                                            : LookSupportKind::Pending;
+                out.look_support.errors = look.errors;
+                out.look_support.source = appearance->Status().look_source;
             }
         }
     }
@@ -1006,4 +1340,4 @@ bool SceneCharacters::Closed() const {
             return false;
     return true;
 }
-}
+} // namespace hksr::framework

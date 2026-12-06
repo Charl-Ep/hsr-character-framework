@@ -1,5 +1,4 @@
 #include <hksr/framework/host/FrameworkHost.hpp>
-#include <hksr/presentation/PresentationBindings.hpp>
 #include <stdexcept>
 #include <type_traits>
 #include <sstream>
@@ -49,30 +48,30 @@ class TimedAbilityRead final : public api::AbilitySourceRead {
     }
 };
 }
-void FrameworkHost::Assemble(api::ManagedObjects& objects, std::unique_ptr<RuntimeServices> services,
-                             api::RuntimeCapabilities capabilities) {
+void FrameworkHost::Assemble(api::ManagedObjects& objects, std::unique_ptr<RuntimeServices> services) {
     if (services_)
         throw std::logic_error("framework host already prepared");
     objects_ = &objects;
-    capabilities_ = capabilities;
     services_ = std::move(services);
     services_->SetActorAudioEvents(audio_events_);
     services_->SetNativeVoiceCues(native_voice_cues_, native_voice_issues_);
     identity_ = std::make_unique<SceneIdentity>(services_->CreateRoots());
     roots_ = services_->CreateRoots();
     binding_errors_ = services_->BindingErrors();
-    if (!capabilities.event_record_lifetime)
-        binding_errors_.push_back("event lifetime observer unavailable; private event supplements not installed");
 }
-void FrameworkHost::Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabilities capabilities) {
+void FrameworkHost::Prepare(api::RuntimeMetadata& metadata) {
     if (services_)
         throw std::logic_error("framework host already prepared");
     Assemble(metadata,
-             std::make_unique<RuntimeServices>(metadata, capabilities, api::PresentationIsolationPolicy{},
-                                               [this](const auto& text) { Trace(text); }),
-             capabilities);
+             std::make_unique<RuntimeServices>(metadata, api::PresentationIsolationPolicy{false, false},
+                                               [this](const auto& text) { Trace(text); }));
     try {
-        event_policy_ = services_->CreateAnimationPolicy(api::AnimationTaskPolicy{});
+        api::AnimationTaskPolicy policy;
+        policy.allow_camera_noise = false;
+        policy.constrain_head_look_to_owner = true;
+        policy.allow_input_lock = false;
+        policy.allow_world_time = false;
+        event_policy_ = services_->CreateAnimationPolicy(policy);
     } catch (const std::exception& e) {
         Trace(std::string("event configuration policy unavailable: ") + e.what());
     }
@@ -96,7 +95,9 @@ void FrameworkHost::Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabili
                     throw std::runtime_error(value.error);
                 return value.value;
             });
-    auto sessions = services_->Sessions(capabilities.event_record_lifetime);
+    auto sessions = services_->Sessions();
+    sessions.character.exploration_controller_template = exploration_controller_template_;
+    sessions.npc_motions = [this](void* component) { return Browser().NpcMotions(component); };
     sessions.pose = [this](const auto& roots, const auto& selection) {
         return Browser().ResolvePose(roots, selection);
     };
@@ -104,9 +105,21 @@ void FrameworkHost::Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabili
         return Browser().ResolveHitInputs(source, visual);
     };
     characters_ = std::make_unique<SceneCharacters>(std::move(sessions));
+    characters_->PublishNpcActionPackages(npc_action_library_);
     characters_->ConfigureProfiles(profiles_);
     characters_->ConfigurePrograms(programs_, program_providers_);
     characters_->ConfigureControls(services_->Controls(), services_->Player());
+    characters_->ConfigureLocalInteraction(
+        [this](const auto& frame) { return services_->ReadPlayerPlacement(frame); },
+        [this](auto point) { return services_->ProjectLocalPoint(point); },
+        [this](auto from, auto to) { return services_->FindLocalPath(from, to); },
+        [this](auto point, float dist) { return services_->SampleLocalPosition(point, dist); });
+    try {
+        characters_->ConfigureExplorationNavigation(services_->ExplorationNavigations());
+    } catch (const std::exception& e) {
+        Trace(std::string("exploration navigation bindings unavailable: ") + e.what());
+    }
+#if HKSR_DEVELOPMENT
     characters_->ConfigureTiming([this](const api::OperationTraceReport& report) {
         if (report.rows.size() < 2)
             return; // No operation ran, e.g. a deferred creation.
@@ -123,6 +136,7 @@ void FrameworkHost::Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabili
             Trace(text.str());
         }
     });
+#endif
     try {
         mouse_ = services_->CreateMouseMode();
     } catch (const std::exception& e) {
@@ -147,6 +161,10 @@ void FrameworkHost::Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabili
     readers.text_language = [this] { return official_catalog_->ReadTextLanguage(); };
     readers.display_name = [this](auto kind, auto id) {
         return Measure("catalog.display-name", [&] { return official_catalog_->ReadCharacterDisplayName(kind, id); });
+    };
+    readers.expressions = [this](const auto& path) {
+        return Measure("catalog.expressions:" + path,
+                       [&] { return official_catalog_->ReadAdventureExpressionSources(path); });
     };
     readers.document = [this](auto kind, const auto& path) {
         return Measure("catalog.document:" + path, [&] { return official_catalog_->ReadActionConfig(kind, path); });
@@ -193,11 +211,13 @@ void FrameworkHost::Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabili
     snapshot.binding_errors = binding_errors_;
     application_.Publish(std::move(snapshot));
 }
-void FrameworkHost::Prepare(api::ManagedObjects& objects, api::PresentationBindings bindings,
-                            api::RuntimeCapabilities capabilities, SceneCharacters::Create create,
+void FrameworkHost::Prepare(api::ManagedObjects& objects, std::unique_ptr<api::PresentationContext> context,
+                            SceneCharacters::Create create,
                             CatalogReaders catalog) {
-    Assemble(objects, std::make_unique<RuntimeServices>(objects, std::move(bindings)), capabilities);
-    auto sessions = services_->Sessions(capabilities.event_record_lifetime);
+    Assemble(objects, std::make_unique<RuntimeServices>(objects, std::move(context)));
+    auto sessions = services_->Sessions();
+    sessions.character.exploration_controller_template = exploration_controller_template_;
+    sessions.npc_motions = [this](void* component) { return Browser().NpcMotions(component); };
     sessions.pose = [this](const auto& roots, const auto& selection) {
         return Browser().ResolvePose(roots, selection);
     };
@@ -205,6 +225,7 @@ void FrameworkHost::Prepare(api::ManagedObjects& objects, api::PresentationBindi
         return Browser().ResolveHitInputs(source, visual);
     };
     characters_ = std::make_unique<SceneCharacters>(std::move(sessions), std::move(create));
+    characters_->PublishNpcActionPackages(npc_action_library_);
     PrepareApplication(catalog.characters ? std::make_unique<CatalogBrowser>(std::move(catalog)) : nullptr);
     ApplicationSnapshot snapshot;
     snapshot.prepared = true;
@@ -244,7 +265,7 @@ void FrameworkHost::PrepareApplication(std::unique_ptr<CatalogBrowser> catalog) 
             SetObservedCharacter(0);
     };
     coordinator_ =
-        std::make_unique<ApplicationCoordinator>(application_, *characters_, std::move(catalog), capabilities_,
+        std::make_unique<ApplicationCoordinator>(application_, *characters_, std::move(catalog),
                                                  std::move(runtime), [this](const auto& message) { Trace(message); });
     if (layout_io_)
         coordinator_->ConfigureLayouts(layout_io_);

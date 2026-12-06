@@ -263,8 +263,8 @@ void TestActionCatalog() {
     api::AbilitySources cleanup;
     auto path = [](int branch, int item) {
         return std::vector<api::ConfigStep>{
-            {"Fixture", "Branches", api::ConfigSelection::Index, branch, {}},
-            {"RPG.GameCore.PredicateTaskList", "SuccessTaskList", api::ConfigSelection::Index, item, {}}};
+            {"Fixture", "Branches", api::ConfigSelection::Index, branch, {}, false},
+            {"Fixture.SerialBranch", "SuccessTaskList", api::ConfigSelection::Index, item, {}, true}};
     };
     api::AnimationTaskSource begin;
     begin.ability = "root";

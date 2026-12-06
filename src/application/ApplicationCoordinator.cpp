@@ -22,19 +22,28 @@ std::optional<OperationKind> OperationFor(const CharacterCommand& command) {
             else if constexpr (std::is_same_v<T, EnableCharacter>)
                 return value.enabled ? OperationKind::Enable : OperationKind::Disable;
             else if constexpr (std::is_same_v<T, SelectCharacterAction> || std::is_same_v<T, SelectCatalogAction> ||
-                               std::is_same_v<T, IdleCharacter>)
+                               std::is_same_v<T, IdleCharacter> || std::is_same_v<T, ReturnToDefaultState>)
                 return OperationKind::Action;
             else if constexpr (std::is_same_v<T, PlaceCharacter>)
                 return OperationKind::Placement;
             else if constexpr (std::is_same_v<T, LookCharacter>)
                 return OperationKind::Gaze;
             else if constexpr (std::is_same_v<T, RequestCatalog> || std::is_same_v<T, ReleaseSource> ||
-                               std::is_same_v<T, RefreshActionDocument> || std::is_same_v<T, RefreshAbilitySource> ||
-                               std::is_same_v<T, ReadCharacterNpcActions> || std::is_same_v<T, BrowseCharacterActions> ||
-                               std::is_same_v<T, ReadCharacterControllerActions> || std::is_same_v<T, ObserveCharacter> ||
-                               std::is_same_v<T, LayoutCommand> || std::is_same_v<T, ControlCharacterTask> ||
-                               std::is_same_v<T, SetCameraPresentations> || std::is_same_v<T, PublishTaskCatalogs> ||
-                               std::is_same_v<T, SetCharacterPlaybackRate>)
+                               std::is_same_v<T, RefreshActionDocument> ||
+                               std::is_same_v<T, RefreshAbilitySource> ||
+                               std::is_same_v<T, ReadCharacterNpcActions> ||
+                               std::is_same_v<T, BrowseCharacterActions> ||
+                               std::is_same_v<T, ReadCharacterControllerActions> ||
+                               std::is_same_v<T, ObserveCharacter> || std::is_same_v<T, LayoutCommand> ||
+                               std::is_same_v<T, PublishNpcActionPackages> ||
+                               std::is_same_v<T, ControlCharacterTask> ||
+                               std::is_same_v<T, SetCameraPresentations> ||
+                               std::is_same_v<T, PublishTaskCatalogs> ||
+                               std::is_same_v<T, SetCharacterPlaybackRate> ||
+                               std::is_same_v<T, SelectCharacterExpression> || std::is_same_v<T, LocalInteractionChoice> ||
+                               std::is_same_v<T, SetCharacterModelPartVisible> ||
+                               std::is_same_v<T, FollowCharacter> || std::is_same_v<T, SetGlobalFollowPolicy> ||
+                               std::is_same_v<T, SetFollowFormations>)
                 return {};
             else
                 static_assert(std::is_same_v<T, void>, "operation history classification missing for character command");
@@ -57,9 +66,12 @@ std::optional<std::string> EditedLayout(const CharacterCommand& command, const S
             } else if constexpr (std::is_same_v<T, SelectCharacterAction> || std::is_same_v<T, SelectCatalogAction> ||
                                  std::is_same_v<T, EnableCharacter> || std::is_same_v<T, RebuildCharacter> ||
                                  std::is_same_v<T, DeleteCharacter> || std::is_same_v<T, IdleCharacter> ||
+                                 std::is_same_v<T, ReturnToDefaultState> ||
                                  std::is_same_v<T, ReplacePreparedCharacter> || std::is_same_v<T, PlaceCharacter> ||
-                                 std::is_same_v<T, LookCharacter> || std::is_same_v<T, ControlCharacterTask> ||
-                                 std::is_same_v<T, SetCharacterPlaybackRate>) {
+                                 std::is_same_v<T, LookCharacter> || std::is_same_v<T, FollowCharacter> ||
+                                 std::is_same_v<T, ControlCharacterTask> ||
+                                 std::is_same_v<T, SetCharacterPlaybackRate> ||
+                                 std::is_same_v<T, SetCharacterModelPartVisible>) {
                 if constexpr (std::is_same_v<T, ControlCharacterTask>)
                     if (value.input.operation == TaskControlOperation::Query)
                         return {};
@@ -70,11 +82,19 @@ std::optional<std::string> EditedLayout(const CharacterCommand& command, const S
                 return characters.Status(value.id).scene;
             } else if constexpr (std::is_same_v<T, RequestCatalog> || std::is_same_v<T, PrepareSource> ||
                                  std::is_same_v<T, RetrySource> || std::is_same_v<T, ReleaseSource> ||
-                                 std::is_same_v<T, RefreshActionDocument> || std::is_same_v<T, RefreshAbilitySource> ||
-                                 std::is_same_v<T, ReadCharacterNpcActions> || std::is_same_v<T, BrowseCharacterActions> ||
-                                 std::is_same_v<T, ReadCharacterControllerActions> || std::is_same_v<T, ObserveCharacter> ||
-                                 std::is_same_v<T, SetCameraPresentations> || std::is_same_v<T, PublishTaskCatalogs> ||
-                                 std::is_same_v<T, LayoutCommand>)
+                                 std::is_same_v<T, RefreshActionDocument> ||
+                                 std::is_same_v<T, RefreshAbilitySource> ||
+                                 std::is_same_v<T, ReadCharacterNpcActions> ||
+                                 std::is_same_v<T, BrowseCharacterActions> ||
+                                 std::is_same_v<T, ReadCharacterControllerActions> ||
+                                 std::is_same_v<T, ObserveCharacter> ||
+                                 std::is_same_v<T, SetCameraPresentations> ||
+                                 std::is_same_v<T, PublishTaskCatalogs> || std::is_same_v<T, LayoutCommand> ||
+                                 std::is_same_v<T, PublishNpcActionPackages> ||
+                                 std::is_same_v<T, SelectCharacterExpression> ||
+                                 std::is_same_v<T, LocalInteractionChoice> ||
+                                 std::is_same_v<T, SetGlobalFollowPolicy> ||
+                                 std::is_same_v<T, SetFollowFormations>)
                 return {};
             else
                 static_assert(std::is_same_v<T, void>, "layout effect classification missing for character command");
@@ -84,9 +104,9 @@ std::optional<std::string> EditedLayout(const CharacterCommand& command, const S
 }
 ApplicationCoordinator::ApplicationCoordinator(ApplicationService& application, SceneCharacters& characters,
                                                std::unique_ptr<CatalogBrowser> catalog,
-                                               api::RuntimeCapabilities capabilities, ApplicationRuntimePorts runtime,
+                                               ApplicationRuntimePorts runtime,
                                                std::function<void(const std::string&)> diagnostic)
-    : application_(application), characters_(characters), catalog_(std::move(catalog)), capabilities_(capabilities),
+    : application_(application), characters_(characters), catalog_(std::move(catalog)),
       runtime_(std::move(runtime)), diagnostic_(std::move(diagnostic)) {}
 void ApplicationCoordinator::Trace(const std::string& value) const noexcept {
     if (diagnostic_)
@@ -105,10 +125,8 @@ void ApplicationCoordinator::CloseCatalog() {
         catalog_.reset();
 }
 void ApplicationCoordinator::ConfigureLayouts(std::shared_ptr<LayoutIo> io) {
-    if (!catalog_ || !capabilities_.entity_lifecycle)
-        throw std::runtime_error("layout restoration requires catalog and entity lifecycle support");
-    layouts_ = std::make_unique<LayoutController>(characters_, *catalog_, std::move(io), runtime_.removed,
-                                                  capabilities_.model_release);
+    if (!catalog_) throw std::runtime_error("layout restoration requires its catalog");
+    layouts_ = std::make_unique<LayoutController>(characters_, *catalog_, std::move(io), runtime_.removed);
 }
 void ApplicationCoordinator::AdvanceLayouts(const std::optional<SceneAddress>& scene) {
     if (layouts_)
@@ -134,10 +152,15 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                 if (!value.scene.empty() && value.scene != scene->key)
                     throw std::runtime_error("map changed before layout command was dispatched");
                 layouts_->Execute(value, scene->key, reply.serial);
-            } else if constexpr (std::is_same_v<T, RequestCatalog>)
+            } else if constexpr (std::is_same_v<T, RequestCatalog>) {
+                if (value.refresh)
+                    characters_.InvalidateNpcMotionSources();
                 RequireCatalog().Request(value.refresh);
-            else if constexpr (std::is_same_v<T, PublishTaskCatalogs>)
+            } else if constexpr (std::is_same_v<T, PublishTaskCatalogs>)
                 reply.task_catalog_revision = characters_.PublishTaskCatalogs(std::move(value.catalogs));
+            else if constexpr (std::is_same_v<T, PublishNpcActionPackages>)
+                reply.npc_action_packages_revision =
+                    characters_.PublishNpcActionPackages(std::move(value.library));
             else if constexpr (std::is_same_v<T, PrepareSource>)
                 reply.source_request = RequireCatalog().Prepare(std::move(value.source));
             else if constexpr (std::is_same_v<T, RetrySource>)
@@ -162,6 +185,12 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                 runtime_.camera_presentations(value.enabled);
                 camera_presentations_ = value.enabled;
                 ++camera_presentations_revision_;
+            } else if constexpr (std::is_same_v<T, SetGlobalFollowPolicy>) {
+                characters_.SetGlobalFollowPolicy(value.policy);
+                ++global_follow_policy_revision_;
+            } else if constexpr (std::is_same_v<T, SetFollowFormations>) {
+                characters_.SetFollowFormations(std::move(value.library));
+                ++follow_formations_revision_;
             } else if constexpr (std::is_same_v<T, ControlCharacterTask>) {
                 reply.character = value.id;
                 reply.task = characters_.ControlTask(value.id, value.creation, std::move(value.input), frame);
@@ -175,12 +204,15 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                 RequireCatalog().InspectActions(value.id, roots);
                 RequireCatalog().InspectVisuals(roots);
             } else if constexpr (std::is_same_v<T, ReplacePreparedCharacter>) {
-                auto plan = RequireCatalog().Plan(value.source_request, std::move(value.payload),
-                                                  std::move(value.npc_look_source));
-                if (!capabilities_.entity_lifecycle)
-                    throw std::runtime_error("NPC replacement requires its actual entity disposal observer");
-                if ((plan.package.appearance || plan.payload) && !capabilities_.model_release)
-                    throw std::runtime_error("private model inputs require the pre-release restoration observer");
+                auto plan = CharacterPlan::FromPrepared(RequireCatalog().Prepared(value.source_request),
+                                                        std::move(value.payload), std::move(value.npc_look_source));
+                if (value.expression_profile)
+                    plan.expression_profile = std::move(value.expression_profile);
+                if (!value.expression_error.empty())
+                    plan.expression_error = std::move(value.expression_error);
+                plan.local_actions = std::move(value.local_actions);
+                plan.local_actions_error = std::move(value.local_actions_error);
+                plan.package_locator = std::move(value.package_locator);
                 characters_.ReplacePlan(value.id, std::move(plan));
                 reply.character = value.id;
                 if (runtime_.source_replaced)
@@ -195,20 +227,27 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                                        player.rotation,
                                        value.placement.snap_to_ground};
                 }
-                auto plan = RequireCatalog().Plan(value.source_request, std::move(value.payload),
-                                                  std::move(value.npc_look_source));
+                auto plan = CharacterPlan::FromPrepared(RequireCatalog().Prepared(value.source_request),
+                                                        std::move(value.payload), std::move(value.npc_look_source));
+                if (value.expression_profile)
+                    plan.expression_profile = std::move(value.expression_profile);
+                if (!value.expression_error.empty())
+                    plan.expression_error = std::move(value.expression_error);
+                plan.local_actions = std::move(value.local_actions);
+                plan.local_actions_error = std::move(value.local_actions_error);
+                plan.package_locator = std::move(value.package_locator);
                 if (value.transient)
                     plan.persistence = CharacterPersistence::Session;
+                if (value.direct_visual && (!plan.alternate || plan.payload || plan.skin))
+                    throw std::invalid_argument("direct visual trial requires an official model profile");
+                if (value.direct_visual)
+                    plan.direct_visual = std::move(value.direct_visual);
                 if (!value.task_catalog.empty())
                     characters_.ConfigureTaskCatalog(plan, value.task_catalog);
                 Execute(AddCharacter{std::move(plan), std::move(value.scene), std::move(value.action), value.placement},
                         reply, scene, frame, control);
                 RequireCatalog().InspectActions(reply.character, characters_.Plan(reply.character).action_sources);
             } else if constexpr (std::is_same_v<T, AddCharacter>) {
-                if (!capabilities_.entity_lifecycle)
-                    throw std::runtime_error("NPC creation requires its actual entity disposal observer");
-                if ((value.plan.package.appearance || value.plan.payload) && !capabilities_.model_release)
-                    throw std::runtime_error("private model inputs require the pre-release restoration observer");
                 if (value.scene.empty()) {
                     if (!scene)
                         throw std::runtime_error(
@@ -223,6 +262,12 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                 reply.character = value.id;
                 if constexpr (std::is_same_v<T, SelectCharacterAction>)
                     reply.action_intent = characters_.Select(value.id, std::move(value.action));
+                else if constexpr (std::is_same_v<T, SelectCharacterExpression>)
+                    characters_.SelectExpression(value.id, std::move(value.selection));
+                else if constexpr (std::is_same_v<T, SetCharacterModelPartVisible>)
+                    characters_.SetModelPartVisible(value.id, value.creation, value.renderer, value.visible, frame);
+                else if constexpr (std::is_same_v<T, LocalInteractionChoice>)
+                    characters_.ChooseInteraction(value.id, value.creation, value.revision, value.choice, value.close, frame);
                 else if constexpr (std::is_same_v<T, SelectCatalogAction>) {
                     RequireCatalog().InspectActions(value.id, characters_.Plan(value.id).action_sources);
                     reply.action_intent =
@@ -236,6 +281,10 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                     if (idle.empty())
                         throw std::runtime_error("official battle idle is unavailable for this source");
                     reply.action_intent = characters_.Select(value.id, {ActionDomain::Battle, BattleIdle{}});
+                } else if constexpr (std::is_same_v<T, ReturnToDefaultState>) {
+                    characters_.ReturnToDefaultState(value.id);
+                    if (const auto action = characters_.Status(value.id).action)
+                        reply.action_intent = action->id;
                 } else if constexpr (std::is_same_v<T, DeleteCharacter>) {
                     characters_.Delete(value.id);
                     if (catalog_)
@@ -249,6 +298,11 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                         characters_.Status(value.id).scene != characters_.Status(value.intent.target).scene)
                         throw std::runtime_error("gaze target must belong to the same map");
                     control = characters_.Look(value.id, value.intent);
+                } else if constexpr (std::is_same_v<T, FollowCharacter>) {
+                    if (value.intent.mode == FollowMode::Instance &&
+                        characters_.Status(value.id).scene != characters_.Status(value.intent.target).scene)
+                        throw std::runtime_error("follow target must belong to the same map");
+                    characters_.SetFollow(value.id, value.intent);
                 } else if constexpr (std::is_same_v<T, RebuildCharacter>)
                     characters_.Rebuild(value.id);
                 else
@@ -328,6 +382,10 @@ void ApplicationCoordinator::Dispatch(ApplicationService::PendingCommand& pendin
 void ApplicationCoordinator::Populate(ApplicationSnapshot& out) {
     out.camera_presentations = camera_presentations_;
     out.camera_presentations_revision = camera_presentations_revision_;
+    out.global_follow_policy = characters_.GlobalFollowPolicy();
+    out.global_follow_policy_revision = global_follow_policy_revision_;
+    out.follow_formations = characters_.FollowFormations();
+    out.follow_formations_revision = follow_formations_revision_;
     out.catalog = catalog_ ? catalog_->Snapshot() : nullptr;
     out.characters.clear();
     for (auto id : characters_.Ids())

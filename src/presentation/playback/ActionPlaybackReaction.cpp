@@ -1,9 +1,44 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
-#include <hksr/framework/catalog/VisualActionCatalog.hpp>
 #include <cmath>
 #include <stdexcept>
 
 namespace hksr::framework {
+void ApplyDeathOccurrence(VisualState& row, DeathOccurrence slot, const api::VisualReactionInput& defaults,
+                          const api::VisualReactionInput* phase) {
+    row.occurrence = slot;
+    if (slot == DeathOccurrence::Configured || row.recover)
+        return;
+    row.death_defaults = defaults;
+    if (!api::IsDeathVisualBehavior(row.value))
+        throw std::invalid_argument("death occurrence requires an official death visual row");
+    auto field = [&](const auto& names) -> const api::TextInput& {
+        switch (slot) {
+        case DeathOccurrence::Die:
+            return names.die;
+        case DeathOccurrence::Hit:
+            return names.die_hit;
+        case DeathOccurrence::Fly:
+            return names.die_fly;
+        case DeathOccurrence::Limbo:
+            return names.die_limbo;
+        default:
+            throw std::invalid_argument("invalid death occurrence");
+        }
+    };
+    const api::VisualReactionInput* sources[] = {row.value.reactions.present ? &row.value.reactions : nullptr, phase,
+                                                 &defaults};
+    for (const auto* names : sources)
+        if (names && names->present) {
+            const auto& value = field(*names);
+            if (!value.available)
+                throw std::runtime_error("death animation name unread: " + value.error);
+            if (value.value.empty())
+                continue;
+            row.value.occur.state = row.value.occur.resolved_state = value;
+            return;
+        }
+    throw std::runtime_error("death occurrence has no configured animation");
+}
 std::optional<VisualState> ResolveVisualState(const api::VisualConfigSources& sources, std::int32_t flag,
                                               bool recover) {
     std::optional<VisualState> result;

@@ -6,16 +6,20 @@
 #include <hksr/model/CharacterSkin.hpp>
 #include <hksr/model/ActorVisualConfiguration.hpp>
 #include <hksr/presentation/PresentationContext.hpp>
+#include <hksr/framework/expressions/ExpressionProfileRuntime.hpp>
+#include "CharacterRestoreState.hpp"
 
 namespace hksr::framework {
 struct CharacterMethods {
     api::PresentationContext::EntityFactory create;
-    std::shared_ptr<const api::ModelServices> models;
+    AppearanceProviders appearance;
     std::function<std::unique_ptr<api::CharacterOutfit>()> outfit;
     api::PresentationContext::NpcInputFactory prepare;
     std::function<std::unique_ptr<api::EntityCreationSession>(std::shared_ptr<api::CharacterSkin>)> create_skin;
     std::function<std::unique_ptr<api::ActorVisualConfiguration>(api::EntityToken, api::GameWorld*)> configuration;
     std::function<bool(api::EntityToken, api::GameWorld*)> events_ready;
+    std::function<std::unique_ptr<api::ActorExpressionProfile>()> expression_profile = {};
+    std::string exploration_controller_template;
 };
 struct CharacterInstanceStatus {
     bool exploration_inputs_enabled = true;
@@ -33,13 +37,19 @@ struct CharacterInstanceStatus {
 // separate consumers. This is not an automatic runtime bootstrap.
 class CharacterInstance {
   public:
-    CharacterInstance(api::GameWorld* world, const CharacterPackage& package,
+    CharacterInstance(api::GameWorld *world, const CharacterPackage &package,
                       std::shared_ptr<const ModelAssetInput> payload, std::string npc_look_source,
                       CharacterMethods methods, api::PresentationContext::EntityEventFactory events,
-                      VisualRoot root = VisualRoot::UniqueAnimator, std::shared_ptr<api::CharacterSkin> skin = {});
-    bool PrepareSkinBaseline(const api::WorldFrame&, AppearanceServices);
+                      VisualRoot root = VisualRoot::UniqueAnimator,
+                      std::shared_ptr<api::CharacterSkin> skin = {},
+                      std::shared_ptr<const ExpressionProfileInput> expression = {},
+                      std::string expression_error = {});
+    bool PrepareSkinBaseline(const api::WorldFrame &, AppearanceServices);
     void Create(const api::NpcCreateInput& input);
     void Create(const api::StoryCreateInput& input);
+    void Create(api::VisualActorCreateInput, AppearanceServices, const std::string& prefab);
+    void Create(api::VisualActorCreateInput, AppearanceServices, const Appearance&, VisualRoot,
+                const ModelAssetInput*);
     void Remove(); // intent only
     // Used by the action-domain coordinator before/after a whole-model change.
     // Only this framework's appearance/event supplements, NOT official actions.
@@ -59,6 +69,10 @@ class CharacterInstance {
     const api::EntityCreationStatus& Creation() const {
         return npc_->Status();
     }
+    void ResetSecondaryMotionAfterPlacement() const;
+    const std::vector<ModelPartVisibility>* ModelParts() const;
+    const SegmentContactStatus* ContactStatus() const;
+    void SetModelPartVisible(std::string_view renderer, bool visible);
     const NpcAppearance* AppearanceConsumer() const {
         return appearance_.get();
     }
@@ -71,6 +85,16 @@ class CharacterInstance {
     const api::CharacterOutfitStatus* Outfit() const {
         return outfit_ ? &outfit_->Status() : nullptr;
     }
+    ExpressionProfileRuntime *Expression() {
+        return expression_.get();
+    }
+    const ExpressionProfileRuntime *Expression() const {
+        return expression_.get();
+    }
+    bool RequestExpression(const ExpressionSelection &, std::string &error);
+    void RestoreExpression(ExpressionSelection value) {
+        pending_expression_restore_ = std::move(value);
+    }
 
   private:
     api::GameWorld* world_;
@@ -80,7 +104,7 @@ class CharacterInstance {
     std::unique_ptr<api::ActorVisualConfiguration> skin_configuration_;
     bool skin_events_ready_ = false;
     void* skin_model_type_ = nullptr;
-    std::shared_ptr<const api::ModelServices> models_;
+    AppearanceProviders appearance_providers_;
     const api::EntityAccess& entities_;
     std::unique_ptr<api::EntityCreationSession> npc_;
     std::string direct_config_;
@@ -88,7 +112,19 @@ class CharacterInstance {
     std::vector<api::ManagedRootId> direct_handles_;
     // Reverse destruction keeps callback owners alive until their consumers
     // are gone. Explicit Service closure is still required before destruction.
+    std::unique_ptr<ExpressionProfileRuntime> expression_; // outlives all private Art release callbacks
+    bool expression_owner_ended_ = false;
+    std::optional<ExpressionSelection> pending_expression_restore_;
+    void* native_expression_model_type_ = nullptr;
+    api::CharacterModelComponent* native_expression_model_ = nullptr;
+    void* native_expression_art_ = nullptr;
+    std::uint64_t native_expression_generation_ = 0;
+    std::optional<api::ExpressionProfileBinding> NativeExpressionBinding(const api::EntityToken& owner,
+                                                                         AppearanceServices& services);
     std::unique_ptr<NpcAppearance> appearance_;
+    std::unique_ptr<PrivateVisual> direct_visual_;
+    std::unique_ptr<AppearanceModel> direct_appearance_;
+    std::optional<api::ExplorationCarrierConfig> exploration_carrier_;
     std::unique_ptr<api::NpcEventSupplement> events_;
     std::unique_ptr<NpcModels> alternate_;
     std::uint32_t avatar_id_ = 0;

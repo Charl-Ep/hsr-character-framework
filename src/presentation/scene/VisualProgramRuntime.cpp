@@ -12,7 +12,6 @@
 #include <hksr/presentation/attachments/AttachmentVisibility.hpp>
 #include <hksr/presentation/attachments/AttachmentScale.hpp>
 #include <hksr/world/WorldPlacement.hpp>
-#include <hksr/framework/tasks/TaskCatalog.hpp>
 #include <hksr/framework/presentation/playback/AnimatorLayerWeights.hpp>
 #include <hksr/framework/presentation/model/ActorModelScopes.hpp>
 #include <hksr/framework/presentation/timing/ActorTimingScopes.hpp>
@@ -68,7 +67,7 @@ struct VisualProgramRuntime::ActorScene {
         std::map<std::string, std::vector<std::string>> collections;
         std::uint64_t placement_epoch = 0;
     };
-    std::map<VisualEffectContext*, Inputs> context_inputs;
+    std::map<const VisualEffectContext*, Inputs> context_inputs;
     struct Channel {
         std::vector<VisualEventRoutes::RuleId> rules;
         api::ManagedRootId receiver = 0;
@@ -221,6 +220,7 @@ VisualProgramRuntime::Create(api::EntityOrigin owner, const VisualProgramInput& 
     services.effects = api_.EffectServices();
     services.choices = input.choices;
     services.task_contexts = runtime_bindings.task_contexts;
+    services.participant_watcher = runtime_bindings.participant_watcher;
     std::weak_ptr<ActorScene> weak = scene;
     auto current = [weak] {
         auto value = weak.lock();
@@ -373,7 +373,7 @@ VisualProgramRuntime::Create(api::EntityOrigin owner, const VisualProgramInput& 
     services.scope_inputs = [current](const auto& context) {
         const auto scene = current();
         VisualProgramParameters result;
-        const auto& inputs = scene->context_inputs.at(const_cast<VisualEffectContext*>(&context));
+        const auto& inputs = scene->context_inputs.at(&context);
         result.targets = inputs.targets;
         result.anchors = inputs.anchors;
         result.position_targets = inputs.positions;
@@ -384,7 +384,7 @@ VisualProgramRuntime::Create(api::EntityOrigin owner, const VisualProgramInput& 
     services.capture_inputs = [current](const auto& context) {
         const auto scene = current();
         VisualProgramParameters result;
-        const auto found = scene->context_inputs.find(const_cast<VisualEffectContext*>(&context));
+        const auto found = scene->context_inputs.find(&context);
         if (found == scene->context_inputs.end())
             throw std::runtime_error("visual context inputs unavailable");
         const auto& inputs = found->second;

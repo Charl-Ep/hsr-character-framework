@@ -3,6 +3,8 @@
 #include "Widgets.hpp"
 #include "CharacterStatus.hpp"
 #include "CurrentMapCharacters.hpp"
+#include <algorithm>
+#include <cstring>
 
 namespace hksr::framework::ui {
 void Menu::SelectActor(ApplicationService& host, std::uint64_t id) {
@@ -14,24 +16,40 @@ void Menu::SelectActor(ApplicationService& host, std::uint64_t id) {
     look_serial_ = 0;
     pose_dirty_ = false;
     edited_actor_ = 0;
-    host.Post(ObserveCharacter{id});
+    Post(host, ObserveCharacter{id});
     if (id)
-        host.Post(BrowseCharacterActions{id});
+        Post(host, BrowseCharacterActions{id});
 }
-void Menu::BeginSourceRequest(ApplicationService& host, CharacterCommand command,
-                              std::shared_ptr<const ModelAssetInput> payload) {
-    source_serial_ = host.Post(std::move(command));
+void Menu::BeginSourceRequest(ApplicationService &host, CharacterCommand command,
+                              std::shared_ptr<const ModelAssetInput> payload,
+                              std::shared_ptr<const ExpressionProfileInput> expression_profile,
+                              std::string expression_error, std::optional<PackageLocator> locator,
+                              std::shared_ptr<const NpcActionPackage> local_actions,
+                              std::string local_actions_error) {
+    source_serial_ = Post(host, std::move(command));
     source_replies_.insert(source_serial_);
     if (source_request_)
-        host.Post(ReleaseSource{source_request_});
+        Post(host, ReleaseSource{source_request_});
     source_request_ = 0;
     payload_ = std::move(payload);
+    expression_profile_ = std::move(expression_profile);
+    expression_error_ = std::move(expression_error);
+    local_actions_ = std::move(local_actions);
+    local_actions_error_ = std::move(local_actions_error);
+    package_locator_ = std::move(locator);
 }
 void Menu::Draw(ApplicationService& host) {
     Draw(host, host.Snapshot());
 }
 void Menu::Draw(ApplicationService& host, const ApplicationSnapshot& snapshot) {
-    for (const auto& reply : host.TakeReplies()) {
+    std::vector<CommandReply> pending_replies;
+    {
+        std::lock_guard<std::mutex> lock(replies_->mutex);
+        pending_replies.swap(replies_->rows);
+    }
+    for (const auto& reply : host.TakeReplies())
+        pending_replies.push_back(reply);
+    for (const auto& reply : pending_replies) {
         if (task_inputs_ && task_inputs_->Reply(reply))
             continue;
         if (source_replies_.erase(reply.serial)) {
@@ -41,7 +59,7 @@ void Menu::Draw(ApplicationService& host, const ApplicationSnapshot& snapshot) {
                 else
                     message_ = reply.error;
             } else if (reply.accepted)
-                host.Post(ReleaseSource{reply.source_request});
+                Post(host, ReleaseSource{reply.source_request});
         } else if (!reply.accepted)
             message_ = reply.error;
         else if (reply.serial == create_serial_) {
@@ -56,9 +74,20 @@ void Menu::Draw(ApplicationService& host, const ApplicationSnapshot& snapshot) {
         std::lock_guard<std::mutex> lock(job->mutex);
         if (job->done) {
             package_job_.reset();
-            if (job->package)
-                BeginSourceRequest(host, PrepareSource{*job->package}, job->payload);
-            else
+            if (job->package) {
+                if (job->package_locator && !job->package_locator->descriptor_file.empty()) {
+                    const auto& canonical = job->package_locator->descriptor_file;
+                    const std::size_t copy_len = std::min(canonical.size(), sizeof(package_file_) - 1);
+                    std::memcpy(package_file_, canonical.data(), copy_len);
+                    package_file_[copy_len] = '\0';
+                    if (UpsertExternalPackageRecord(external_packages_,
+                                                    {job->package->id, job->package->display_name, canonical}))
+                        ++external_packages_revision_;
+                }
+                BeginSourceRequest(host, PrepareSource{*job->package}, job->payload, job->expression_profile,
+                                   job->expression_error, job->package_locator, job->local_actions,
+                                   job->local_actions_error);
+            } else
                 message_ = job->error;
         }
     }
@@ -93,10 +122,13 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
         if (ImGui::Button(L(UiText::MapLayouts)))
             layouts_open_ = true;
         ImGui::SameLine();
+        if (ImGui::Button(L(UiText::Formations)))
+            formations_open_ = true;
+        ImGui::SameLine();
         bool camera_presentations = snapshot.camera_presentations;
         ImGui::BeginDisabled(!snapshot.prepared || snapshot.closing);
         if (ImGui::Checkbox(L(UiText::CameraPresentations), &camera_presentations))
-            host.Post(SetCameraPresentations{camera_presentations});
+            Post(host, SetCameraPresentations{camera_presentations});
         ImGui::EndDisabled();
         if (!snapshot.prepared)
             ImGui::TextUnformatted(T(UiText::Connecting));
@@ -111,7 +143,7 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             Text(snapshot.map_error);
         ImGui::BeginDisabled(!snapshot.prepared || snapshot.closing);
         if (snapshot.prepared && !snapshot.closing && !requested_) {
-            host.Post(RequestCatalog{});
+            Post(host, RequestCatalog{});
             requested_ = true;
         }
         const float sidebar = std::min(260.0f, ImGui::GetContentRegionAvail().x * 0.30f);
@@ -148,7 +180,7 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("x##delete"))
-                host.Post(DeleteCharacter{row.id});
+                Post(host, DeleteCharacter{row.id});
             ImGui::PopID();
         }
         if (!first)
@@ -164,7 +196,7 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             Text(ActorName(selected.package, rows, language_, selected.skin_id,
                            snapshot.catalog ? snapshot.catalog->skins.get() : nullptr));
             const auto status = CharacterStatus(snapshot, selected, language_);
-#if HKSR_DEVELOPMENT_UI
+#if HKSR_DEVELOPMENT
             if (!status.text.empty()) {
                 const float status_width =
                     std::max(1.0f, ImGui::GetContentRegionAvail().x - 2 * ImGui::GetStyle().WindowPadding.x);
@@ -177,36 +209,59 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             }
 #endif
             Text(status.error);
-            ImGui::TextUnformatted(T(UiText::PlaybackSpeed));
-            ImGui::SameLine();
-            for (unsigned rate : {1u, 2u}) {
-                if (ImGui::RadioButton(rate == 1 ? "1x" : "2x", selected.playback_rate == rate))
-                    host.Post(SetCharacterPlaybackRate{selected.id, rate});
-                if (rate == 1)
-                    ImGui::SameLine();
+            if (selected.interaction) {
+                const auto& interaction = *selected.interaction;
+                if (interaction.nearby) {
+                    const auto choose = [&](std::optional<std::size_t> choice = {}, bool close = false) {
+                        Post(host, LocalInteractionChoice{selected.id, selected.creations, interaction.revision,
+                                                         choice, close});
+                    };
+                    if (interaction.conversation) {
+                        Text(interaction.text);
+                        for (std::size_t i = 0; i < interaction.choices.size(); ++i) {
+                            ImGui::PushID(static_cast<int>(i));
+                            if (ImGui::Button(interaction.choices[i].c_str()))
+                                choose(i);
+                            ImGui::PopID();
+                        }
+                        if (ImGui::Button(L(UiText::Cancel)))
+                            choose({}, true);
+                    } else if (!interaction.prompt.empty() && ImGui::Button(interaction.prompt.c_str())) {
+                        choose();
+                    }
+                }
+                if (!interaction.error.empty())
+                    Text(interaction.error);
             }
             if (selected.session) {
                 if (selected.active && selected.session->phase == SessionPhase::Active &&
                     queried_creation_ != selected.creations) {
                     queried_creation_ = selected.creations;
-                    if (PureNpc(selected.package))
-                        host.Post(ReadCharacterNpcActions{actor_});
-                    host.Post(BrowseCharacterActions{actor_});
+                    if (!selected.package.UsesIndependentClips() &&
+                        (PureNpc(selected.package) || !selected.package.action_packages.empty() ||
+                         !selected.package.actions_file.empty()))
+                        Post(host, ReadCharacterNpcActions{actor_});
+                    Post(host, BrowseCharacterActions{actor_});
                 }
             }
             ImGui::Separator();
             const std::pair<const char*, MenuPage> tabs[] = {{L(UiText::Actions), MenuPage::Actions},
+                                                             {L(UiText::Outfit), MenuPage::Outfit},
                                                              {L(UiText::Controls), MenuPage::Controls}
-#if HKSR_DEVELOPMENT_UI
+#if HKSR_DEVELOPMENT
                                                              ,
                                                              {L(UiText::Diagnostics), MenuPage::Diagnostics}
 #endif
             };
-#if !HKSR_DEVELOPMENT_UI
+#if !HKSR_DEVELOPMENT
             if (page_ == MenuPage::Diagnostics)
                 page_ = MenuPage::Actions;
 #endif
+            if (page_ == MenuPage::Outfit && selected.model_parts.empty())
+                page_ = MenuPage::Actions;
             for (const auto& item : tabs) {
+                if (item.second == MenuPage::Outfit && selected.model_parts.empty())
+                    continue;
                 if (item.second != MenuPage::Actions)
                     ImGui::SameLine();
                 const bool selected_page = page_ == item.second;
@@ -221,9 +276,17 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             ImGui::BeginChild("page", {0, 0});
             if (page_ == MenuPage::Actions)
                 Actions(host, snapshot, selected);
+            else if (page_ == MenuPage::Outfit) {
+                for (const auto& part : selected.model_parts) {
+                    bool visible = part.visible;
+                    const auto label = part.label + "###model-part-" + part.renderer;
+                    if (ImGui::Checkbox(label.c_str(), &visible))
+                        Post(host, SetCharacterModelPartVisible{selected.id, selected.creations, part.renderer, visible});
+                }
+            }
             else if (page_ == MenuPage::Controls)
                 Controls(host, snapshot, selected);
-#if HKSR_DEVELOPMENT_UI
+#if HKSR_DEVELOPMENT
             else
                 Diagnostics(host, snapshot, selected);
 #endif
@@ -237,17 +300,33 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
         Source(host, snapshot);
     if (layouts_open_)
         Layouts(host, snapshot);
+    if (formations_open_)
+        Formations(host, snapshot);
     if (task_inputs_)
         TaskInputs(host, snapshot);
     ImGui::PopStyleVar(4);
 }
 void Menu::Diagnostics(ApplicationService& host, const ApplicationSnapshot& snapshot,
                        const SceneCharacterStatus& selected) {
-#if HKSR_DEVELOPMENT_UI
+#if HKSR_DEVELOPMENT
     ImGui::Checkbox(L(UiText::TechnicalInputs), &show_technical_inputs_);
-#endif
     Text(T(UiText::RawDiagnostics));
-    Text(selected.look_support);
+    if (!selected.look_support.Empty()) {
+        std::string look_line;
+        if (selected.look_support.kind == LookSupportKind::Existing)
+            look_line = T(UiText::LookSupportExisting);
+        else if (selected.look_support.kind == LookSupportKind::Prepared)
+            look_line = T(UiText::LookSupportPrepared);
+        else if (selected.look_support.kind == LookSupportKind::NotAuthored)
+            look_line = T(UiText::LookSupportNotAuthored);
+        else if (selected.look_support.kind == LookSupportKind::Pending)
+            look_line = T(UiText::LookSupportPending);
+        for (const auto& error : selected.look_support.errors)
+            look_line += (look_line.empty() ? "" : "; ") + error;
+        if (!selected.look_support.source.empty())
+            look_line += (look_line.empty() ? "source=" : "; source=") + selected.look_support.source;
+        Text(look_line);
+    }
     Text(FormatCreationCount(language_, selected.creations, selected.retiring));
     for (const auto& error : snapshot.binding_errors)
         Text(error);
@@ -278,7 +357,7 @@ void Menu::Diagnostics(ApplicationService& host, const ApplicationSnapshot& snap
             for (const auto& issue : doc.issues)
                 Text(issue.operation + ": " + issue.error);
             if (ImGui::SmallButton(L(UiText::ReloadDocument)))
-                host.Post(RefreshActionDocument{doc.input.source});
+                Post(host, RefreshActionDocument{doc.input.source});
             ImGui::PopID();
         }
         for (const auto& ability : actions->actions.abilities) {
@@ -287,9 +366,14 @@ void Menu::Diagnostics(ApplicationService& host, const ApplicationSnapshot& snap
             for (const auto& issue : ability.issues)
                 Text(issue.error);
             if (ImGui::SmallButton(L(UiText::ReloadAbility)))
-                host.Post(RefreshAbilitySource{ability.ability});
+                Post(host, RefreshAbilitySource{ability.ability});
             ImGui::PopID();
         }
     }
+#else
+    (void)host;
+    (void)snapshot;
+    (void)selected;
+#endif
 }
 }

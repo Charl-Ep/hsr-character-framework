@@ -3,10 +3,10 @@
 #include <hksr/model/ModelRelease.hpp>
 #include <stdexcept>
 namespace hksr::framework {
-ArtSlot::ArtSlot(PrivateVisual& visual, std::shared_ptr<const api::ModelServices> services,
-                 api::ModelReleaseSink payload)
-    : visual_(visual), services_(std::move(services)), admission_(services_->Admission()),
-      model_access_(services_->Models()), roots_(services_->CreateRoots()), payload_(payload) {
+ArtSlot::ArtSlot(PrivateVisual& visual, api::ArtAdmission admission, api::ModelAccess model_access,
+                 std::unique_ptr<api::ManagedRoots> roots, api::ModelReleaseSink payload)
+    : visual_(visual), admission_(std::move(admission)), model_access_(std::move(model_access)),
+      roots_(std::move(roots)), payload_(payload) {
     if ((payload.before != nullptr) != (payload.failure != nullptr))
         throw std::invalid_argument("payload release callback needs its failure reporter");
 }
@@ -27,21 +27,14 @@ void ArtSlot::Submit(api::ManagedObjects& objects, api::CharacterModelComponent*
     try {
         if (!visual_.Status().ready || !model)
             throw std::runtime_error("Art slot lacks a prepared visual or owning model");
-        Keep({{true, 0}, model}, "owning model");
         status_.logical_path = admission_.LogicalPath(model);
         auto* path = Keep(status_.logical_path, "model logical Art path");
         auto* key = Keep(objects.NewStringUtf8("ArtRoot"), "ArtRoot key");
-        status_.binding = api::RegisterModelRelease(model, {Before, Failure, this});
-        visual_.BeginSupply();
-        status_.supply_attempted = true;
+        BeginSupply(model);
         status_.supply = admission_.Supply(model, key, path, false, nullptr, visual_.Status().art);
         // An exception may be AFTER official adoption. Observe independently;
         // never equate call.returned to ownership, never delete the NPC here.
-        if (!status_.owner_gone) {
-            status_.current_art = model_access_.Art(model);
-            status_.adopted = status_.current_art.read.returned && status_.current_art.value == visual_.Status().art &&
-                              !status_.release_seen;
-        }
+        ObserveAdoption(model);
         if (!status_.supply.returned)
             status_.errors.push_back("official Art supply did not return normally");
         if (!status_.adopted)
@@ -49,6 +42,32 @@ void ArtSlot::Submit(api::ManagedObjects& objects, api::CharacterModelComponent*
     } catch (const std::exception& error) {
         status_.errors.push_back(error.what());
     }
+}
+void ArtSlot::BeginSupply(api::CharacterModelComponent* model) {
+    Keep({{true, 0}, model}, "owning model");
+    status_.binding = api::RegisterModelRelease(model, {Before, Failure, this});
+    visual_.BeginSupply();
+    status_.supply_attempted = true;
+}
+void ArtSlot::ObserveAdoption(api::CharacterModelComponent* model) {
+    if (status_.owner_gone)
+        return;
+    status_.current_art = model_access_.Art(model);
+    status_.adopted = status_.current_art.read.returned && status_.current_art.value == visual_.Status().art &&
+                      !status_.release_seen;
+}
+void ArtSlot::BeginDirect(api::CharacterModelComponent* model) {
+    if (status_.started || status_.closed || !visual_.Status().ready || !model)
+        throw std::logic_error("direct model admission needs a prepared visual and a new owning model");
+    status_.started = true;
+    direct_ = true;
+    BeginSupply(model);
+}
+void ArtSlot::FinishDirect(bool attached) {
+    if (!status_.supply_attempted)
+        return;
+    status_.supply.returned = attached;
+    ObserveAdoption(status_.binding.model);
 }
 void ArtSlot::Before(const api::ModelReleaseEvent& event, void* context) {
     static_cast<ArtSlot*>(context)->Notify(event);
@@ -94,7 +113,7 @@ void ArtSlot::Failure(const api::ModelReleaseEvent& event, const char* error, vo
         self.payload_.failure(event, error, self.payload_.context);
 }
 void ArtSlot::RequestUnload() {
-    if (!status_.supply_attempted || status_.owner_gone || status_.superseded || status_.release_seen ||
+    if (direct_ || !status_.supply_attempted || status_.owner_gone || status_.superseded || status_.release_seen ||
         status_.unload_attempted || status_.closed)
         return;
     status_.current_art = model_access_.Art(status_.binding.model);

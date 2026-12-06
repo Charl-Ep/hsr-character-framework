@@ -1,7 +1,8 @@
 #pragma once
-#include <hksr/framework/tasks/ContextNumbers.hpp>
-#include <hksr/framework/tasks/ContextValues.hpp>
+#include <hksr/framework/presentation/scene/ContextNumbers.hpp>
+#include <hksr/framework/presentation/scene/ContextValues.hpp>
 #include <hksr/math/SpatialTypes.hpp>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -10,6 +11,12 @@
 #include <tuple>
 
 namespace hksr::framework {
+struct VisualContextBinding;
+class TaskParticipantWatcher {
+  public:
+    virtual ~TaskParticipantWatcher() = default;
+    virtual std::function<bool()> BindParticipants(const VisualContextBinding&) const = 0;
+};
 struct VisualSpatialAnchor {
     api::Position3 position;
     api::Rotation4 rotation;

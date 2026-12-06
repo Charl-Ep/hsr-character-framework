@@ -94,7 +94,7 @@ void Menu::TaskInputs(ApplicationService& host, const ApplicationSnapshot& snaps
             ImGui::PopID();
         };
         ImGui::PushID("scalars");
-        const bool technical = HKSR_DEVELOPMENT_UI != 0 && show_technical_inputs_;
+        const bool technical = HKSR_DEVELOPMENT != 0 && show_technical_inputs_;
         for (const auto& input : draft.entry.inputs) {
             if (input.diagnostic && !technical)
                 continue;

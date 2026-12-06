@@ -317,4 +317,63 @@ void TestSourceCatalog() {
     Check(failed.Status().summary.finished && failed.Status().summary.character &&
           !failed.Status().summary.presentation &&
           failed.Status().summary.errors.size() == 1);
+    {
+        int expression_reads = 0;
+        SourcePreparation expr_prep(
+            rows,
+            {[](const std::string& path) {
+                 return api::PresentationConfigInput{
+                     path, {true, "StandBy", {}}, {true, {"Event/A"}, {}}, {true, {}, {}}};
+             },
+             [&](const std::string& path) {
+                 ++expression_reads;
+                 api::AdventureExpressionSources out;
+                 out.path = path;
+                 if (path == "NPC/A") {
+                     out.talk_emotion_asset = {true, "Story/TalkEmotion/Avatar/Test_TalkEmotion.asset", {}};
+                 } else if (path == "Player/A") {
+                     out.emotion_clip_config_asset = {true, "Characters/Emotion/Test_EmotionClipConfig.asset", {}};
+                     out.clip_poses = {{"Angry", "生气", "Characters/Anim/Emo_Angry.anim"},
+                                       {"Gentle", "微笑", "Characters/Anim/Emo_Gentle.anim"}};
+                 }
+                 return out;
+             }});
+        // Official NPC -> TalkEmotionAssetPath without graph_asset, choices deferred to native Prepare.
+        expr_prep.Package(SourceCatalog::NpcPackage(rows.npcs.rows.front()));
+        expr_prep.Advance();
+        const auto npc_prepared = expr_prep.Take();
+        Check(npc_prepared.summary.finished && npc_prepared.summary.expression_profile &&
+              npc_prepared.summary.expression_profile->native.official_talk_asset ==
+                  "Story/TalkEmotion/Avatar/Test_TalkEmotion.asset" &&
+              npc_prepared.summary.expression_profile->native.graph_asset.empty() &&
+              npc_prepared.summary.expression_profile->native.custom_full_poses.empty() &&
+              npc_prepared.summary.expression_profile->choices.empty() && expression_reads == 1);
+        const auto npc_plan = CharacterPlan::FromPrepared(npc_prepared);
+        Check(npc_plan.expression_profile == npc_prepared.summary.expression_profile);
+
+        // Official Player -> Photo Mode custom_full_poses + localized choices.
+        expr_prep.Player({20, 1, 0});
+        expr_prep.Advance();
+        const auto player_prepared = expr_prep.Take();
+        Check(player_prepared.summary.finished && player_prepared.summary.expression_profile &&
+              player_prepared.summary.expression_profile->native.custom_full_poses.size() == 2 &&
+              player_prepared.summary.expression_profile->native.custom_full_poses[0].id == "Angry" &&
+              player_prepared.summary.expression_profile->native.custom_full_poses[0].clip_path ==
+                  "Characters/Anim/Emo_Angry.anim" &&
+              player_prepared.summary.expression_profile->choices.size() == 2 &&
+              player_prepared.summary.expression_profile->choices[0].display_name == "生气" &&
+              expression_reads == 2);
+        const auto player_plan = CharacterPlan::FromPrepared(player_prepared);
+        Check(player_plan.expression_profile == player_prepared.summary.expression_profile);
+
+        // Cached per config path: second Player preparation does not re-read expressions.
+        expr_prep.Player({20, 1, 0});
+        expr_prep.Advance();
+        Check(expr_prep.Take().summary.expression_profile && expression_reads == 2);
+
+        // External package skips official expression lookup.
+        expr_prep.Package(authored);
+        expr_prep.Advance();
+        Check(!expr_prep.Take().summary.expression_profile && expression_reads == 2);
+    }
 }

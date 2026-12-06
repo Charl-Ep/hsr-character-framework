@@ -1,5 +1,5 @@
 #include <hksr/framework/character/CharacterControls.hpp>
-#include <hksr/presentation/PresentationBindings.hpp>
+#include <hksr/bindings/PresentationBindings.hpp>
 #include <hksr/framework/host/RuntimeServices.hpp>
 #include <hksr/entity/LifecycleHooks.hpp>
 #include <Windows.h>
@@ -155,13 +155,13 @@ void TestCharacterControls() {
     b.scene.transform = M(Transform);
     b.visual.initialize = M(Initialize);
     Objects objects;
-    framework::RuntimeServices services(objects, b);
-    Check(bool(services.Sessions(false).handoff.sound));
+    framework::RuntimeServices services(objects, std::make_unique<api::PresentationContext>(objects, b));
+    Check(bool(services.Sessions().handoff.sound));
     api::WorldFrame frame;
     frame.world = reinterpret_cast<api::GameWorld*>(&world);
     frame.disposing = {false, {true, 0}};
     auto token = api::TrackedEntities().Track(reinterpret_cast<api::GameEntity*>(&actor));
-    api::InstallMovementPlacement(b.actor_control);
+    api::BindMovementPlacement(b.actor_control);
     framework::CharacterControls controls(services.Controls()(token, frame.world));
     api::PlacementSnapshot fallback;
     fallback.ready = true;

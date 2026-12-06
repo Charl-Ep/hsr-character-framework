@@ -1,4 +1,4 @@
-#include <hksr/framework/character/CharacterDirectory.hpp>
+#include <hksr/framework/catalog/CharacterDirectory.hpp>
 
 namespace hksr::framework {
 const std::vector<CharacterFamily>& OfficialCharacterFamilies() {
@@ -27,13 +27,13 @@ const std::vector<CharacterFamily>& OfficialCharacterFamilies() {
           "Config/ConfigCharacter/LocalPlayer/LocalPlayer_Mar_7th_10_Config.json"},
          {{"Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Mar_7th_00_Config.json",
            "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Maid_Mar_7th_00_Entity.json",
-           "外观和动作配置独立；服装名称尚未逐项确认"},
+           "外观和动作配置独立"},
           {"Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Mar_7th_01_Config.json",
            "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Maid_Mar_7th_01_Entity.json",
-           "外观和动作配置独立；服装名称尚未逐项确认"},
+           "外观和动作配置独立"},
           {"Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Mar_7th_10_Config.json",
            "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Maid_Mar_7th_10_Entity.json",
-           "外观和动作配置独立；服装名称尚未逐项确认"}}},
+           "外观和动作配置独立"}}},
         {"family:kafka",
          "卡芙卡",
          {"Config/ConfigCharacter/LocalPlayer/LocalPlayer_Kafka_00_Config.json"},
@@ -118,10 +118,10 @@ const std::vector<CharacterFamily>& OfficialCharacterFamilies() {
          {"Config/ConfigCharacter/LocalPlayer/LocalPlayer_Evanescia_00_Config.json"},
          {{"Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Evanescia_00_Config.json",
            "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Maid_Evanescia_00_Entity.json",
-           "Combat配置读取失败，尚未验证可用性"},
+           "普通外观与战斗形态配置独立"},
           {"Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_EvanesciaCombat_00_Config.json",
            "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Maid_EvanesciaCombat_00_Entity.json",
-           "Combat配置读取失败，尚未验证可用性"}}},
+           "普通外观与战斗形态配置独立"}}},
     };
     return rows;
 }

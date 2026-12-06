@@ -151,8 +151,20 @@ void CatalogBrowser::AdvanceSource() {
         if (value->result.finished) {
             auto prepared = preparation_->Take();
             value->phase = value->result.character ? SourceRequestPhase::Ready : SourceRequestPhase::Unresolved;
-            if (value->result.character)
-                source_roots_[id] = CharacterPlan::FromPrepared(prepared).action_sources;
+            if (value->result.character) {
+                std::vector<ActionSourceRoot> roots;
+                const auto& pkg = *prepared.summary.character;
+                if (pkg.appearance && !pkg.appearance->character_config.empty())
+                    roots.push_back(
+                        {ActionDomain::Exploration, {api::ActionConfigKind::Adventure, pkg.appearance->character_config}});
+                if (!pkg.direct_visual && prepared.summary.presentation &&
+                    prepared.summary.battle.status == SourceResolution::Ready &&
+                    prepared.summary.battle.candidates.size() == 1)
+                    roots.push_back(
+                        {ActionDomain::Battle,
+                         {api::ActionConfigKind::Battle, prepared.summary.battle.candidates.front().character_config}});
+                source_roots_[id] = std::move(roots);
+            }
             prepared_sources_.insert_or_assign(id, std::move(prepared));
         } else
             pending_sources_.push_back(id);
@@ -211,7 +223,8 @@ bool CatalogBrowser::AdvanceOne() {
             std::move(rows),
             CatalogQueries{[this](const auto& path) {
                                return actions_.Load({api::ActionConfigKind::Battle, path}).presentation;
-                           }});
+                           },
+                           readers_.expressions});
         publication_dirty_ = true;
         return true;
     }
@@ -516,16 +529,13 @@ void CatalogBrowser::ForgetCharacter(std::uint64_t id) {
     RequestActions();
     Publish();
 }
-CharacterPlan CatalogBrowser::Plan(std::uint64_t request, std::shared_ptr<const ModelAssetInput> payload,
-                                   std::string look) const {
+PreparedSourceRequest CatalogBrowser::Prepared(std::uint64_t request) const {
     const auto found = state_.sources.find(request);
     if (found == state_.sources.end())
         throw std::invalid_argument("source request absent or released");
     if (found->second->phase != SourceRequestPhase::Ready)
         throw std::runtime_error("source request has no prepared character plan");
-    auto plan = CharacterPlan::FromPrepared(prepared_sources_.at(request), std::move(payload), std::move(look));
-    plan.source_intent = found->second->input;
-    return plan;
+    return {prepared_sources_.at(request), found->second->input};
 }
 api::NpcMotionSources CatalogBrowser::NpcMotions(void* component) const {
     if (!readers_.npc_motions)

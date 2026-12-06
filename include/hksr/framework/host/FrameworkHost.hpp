@@ -42,6 +42,12 @@ class FrameworkHost final : public api::RuntimeClient {
     void SetPresentationProfiles(std::shared_ptr<const PresentationProfiles> profiles) {
         profiles_ = std::move(profiles);
     }
+    void SetNpcActionPackages(std::shared_ptr<const NpcActionLibrary> library) {
+        npc_action_library_ = std::move(library);
+    }
+    void SetExplorationControllerTemplate(std::string path) {
+        exploration_controller_template_ = std::move(path);
+    }
     // Authored inputs, loaded off the engine thread before Prepare. An empty
     // registry does not install the optional program observation machinery.
     void SetVisualPrograms(VisualProgramLibrary programs) {
@@ -71,12 +77,12 @@ class FrameworkHost final : public api::RuntimeClient {
     void SetModelObserver(ModelObserver observer) {
         model_observer_ = std::move(observer);
     }
-    void Prepare(api::RuntimeMetadata& metadata, api::RuntimeCapabilities capabilities) override;
+    void Prepare(api::RuntimeMetadata& metadata) override;
     bool Frame(const api::WorldFrame& frame, bool stop_requested) override;
     // Same frame consumer can be composed with explicit local services. The
     // caller owns objects until closure; no bootstrap or game acceptance implied.
-    void Prepare(api::ManagedObjects& objects, api::PresentationBindings bindings,
-                 api::RuntimeCapabilities capabilities, SceneCharacters::Create create, CatalogReaders catalog = {});
+    void Prepare(api::ManagedObjects& objects, std::unique_ptr<api::PresentationContext> context,
+                 SceneCharacters::Create create, CatalogReaders catalog = {});
 
   private:
     struct PerformanceRow {
@@ -110,8 +116,7 @@ class FrameworkHost final : public api::RuntimeClient {
     std::vector<ActorAudioCatalog::NativeCueIssue> native_voice_issues_;
     std::map<std::uint64_t, std::string> source_traces_;
     std::map<std::string, std::string> layout_traces_;
-    void Assemble(api::ManagedObjects& objects, std::unique_ptr<RuntimeServices>,
-                  api::RuntimeCapabilities capabilities);
+    void Assemble(api::ManagedObjects& objects, std::unique_ptr<RuntimeServices>);
     void PrepareTypes();
     void PrepareApplication(std::unique_ptr<CatalogBrowser>);
     void Publish(const std::optional<SceneAddress>& scene);
@@ -123,13 +128,14 @@ class FrameworkHost final : public api::RuntimeClient {
     std::shared_ptr<ActionSourceStore> source_store_;
     std::string installed_catalog_revision_;
     std::shared_ptr<const PresentationProfiles> profiles_;
+    std::shared_ptr<const NpcActionLibrary> npc_action_library_;
+    std::string exploration_controller_template_;
     VisualProgramLibrary programs_;
     VisualProgramProviders program_providers_;
     bool task_development_ = false;
     std::vector<std::string> binding_errors_;
     bool closing_ = false, types_attempted_ = false;
     bool effects_closed_ = false;
-    api::RuntimeCapabilities capabilities_;
     api::ManagedObjects* objects_ = nullptr;
     std::unique_ptr<RuntimeServices> services_;
     std::unique_ptr<api::AnimationEventPolicy> event_policy_;

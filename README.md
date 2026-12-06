@@ -1,6 +1,6 @@
 # Character Framework
 
-Windows x64 character-management mod using the HksrApi SDK. It manages character instances, actions, placement, gaze and per-map layouts. The runtime uses D3D11.
+Windows x64 character-management mod using the HksrApi SDK. It manages official and external character instances, actions, expressions, model parts, placement, automatic follow/formations, gaze and per-map layouts. The runtime uses D3D11.
 
 The in-game menu opens with **Alt+H**. [HTTP/SSE](docs/http-api.md) provides external control through the same application service.
 
@@ -25,12 +25,13 @@ Keep both DLLs and the supplied folders together. Close the game before updating
 - [Modules](docs/modules.md)
 - [Application commands and snapshots](docs/application-services.md)
 - [Source resolution](docs/source-policy.md)
-- [Character packages](FORMAT.md)
+- [Character packages](FORMAT.md) and [secondary motion](docs/secondary-motion.md)
 - [Presentation profiles](docs/presentation-profiles.md)
 - [Script interfaces](docs/script-api.md)
 - [Task runtime](docs/task-runtime.md) and [visual execution](docs/visual-programs.md)
 - [Rendering operations](docs/rendering-operations.md) and [effect layouts](docs/effect-layouts.md)
 - [Localization](docs/localization.md)
+- [Dependencies](docs/dependencies.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

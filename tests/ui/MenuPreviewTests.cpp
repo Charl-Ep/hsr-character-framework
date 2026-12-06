@@ -369,6 +369,8 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
     };
     for (const auto& scenario : std::vector<Scenario>{
              {"actions", ui::MenuPage::Actions, false, 1200, 840},
+             {"outfit", ui::MenuPage::Outfit, false, 1200, 840},
+             {"outfit-actions", ui::MenuPage::Actions, false, 1200, 840},
              {"controls", ui::MenuPage::Controls, false, 1200, 840},
              {"creation", ui::MenuPage::Actions, true, 1200, 840},
              {"small-actions", ui::MenuPage::Actions, false, 800, 600},
@@ -384,6 +386,8 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
              {"switch-language", ui::MenuPage::Controls, true, 1200, 840, ui::Language::Chinese, true},
              {"layouts", ui::MenuPage::Actions, false, 800, 600},
              {"layouts-en", ui::MenuPage::Actions, false, 800, 600, ui::Language::English},
+             {"formations", ui::MenuPage::Controls, false, 800, 600},
+             {"formations-en", ui::MenuPage::Controls, false, 800, 600, ui::Language::English},
              {"battle", ui::MenuPage::Actions, false, 800, 600},
              {"battle-en", ui::MenuPage::Actions, false, 800, 600, ui::Language::English},
              {"battle-states", ui::MenuPage::Actions, false, 800, 600},
@@ -427,8 +431,24 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
             menu.OpenCreation(std::string(scenario.name).find("skin-") == 0 ? 2 : 1);
         if (std::string(scenario.name).find("layouts") == 0)
             menu.OpenLayouts();
+        if (std::string(scenario.name).find("formations") == 0)
+            menu.OpenFormations();
         ApplicationService host;
         auto snapshot = Fixture();
+        if (std::string(scenario.name).find("formations") == 0) {
+            snapshot.follow_formations = DefaultFollowFormationLibrary();
+            snapshot.follow_formations.active_formation_id = "triangle";
+            snapshot.follow_formations_revision = 1;
+            snapshot.characters[0].follow.intent.mode = FollowMode::Player;
+            snapshot.characters[0].follow.formation_id = "triangle";
+            snapshot.characters[0].follow.assigned_slot = 1;
+            snapshot.characters[1].follow.intent.mode = FollowMode::Player;
+            snapshot.characters[1].follow.formation_id = "triangle";
+            snapshot.characters[1].follow.assigned_slot = 2;
+        }
+        const bool outfit_menu = std::string(scenario.name).find("outfit") == 0;
+        if (outfit_menu)
+            snapshot.characters[0].model_parts = {{"PinkSkirt", "Pink skirt test part", true}};
         const bool task_menu = std::string(scenario.name).find("tasks") == 0;
         if (task_menu) {
             auto tasks = std::make_shared<CharacterTaskStatus>();
@@ -556,6 +576,12 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
             if (f == 2) {
                 const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
+                if (outfit_menu) {
+                    const bool on_outfit = scenario.page == ui::MenuPage::Outfit;
+                    Require((text.find("Pink skirt test part") != std::string::npos) == on_outfit);
+                    Require((text.find(ui::Translate(ui::UiText::PlaybackSpeed, menu.GetLanguage())) !=
+                             std::string::npos) == !on_outfit);
+                }
                 Require(text.find("#1217") == std::string::npos && text.find("#1218") == std::string::npos);
                 Require(text.find("unwanted-bookkeeping") == std::string::npos);
                 Require(text.find(ui::Translate(ui::UiText::Language, menu.GetLanguage())) == std::string::npos);
@@ -583,7 +609,7 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
                              std::string::npos) == (manual_script && !script_finished && !toolbar));
                 }
                 if (states) {
-#if HKSR_DEVELOPMENT_UI
+#if HKSR_DEVELOPMENT
                     Require(text.find(ui::Translate(ui::UiText::ActionPreviews, menu.GetLanguage())) !=
                             std::string::npos);
                     Require(text.find(ui::Translate(ui::UiText::IdleState, menu.GetLanguage())) == std::string::npos);
@@ -601,7 +627,7 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
                 }
                 Require(text.find(ui::Translate(ui::UiText::ConfiguredActions, menu.GetLanguage())) ==
                         std::string::npos);
-#if !HKSR_DEVELOPMENT_UI
+#if !HKSR_DEVELOPMENT
                 Require(text.find(ui::Translate(ui::UiText::ActionCategory, menu.GetLanguage())) == std::string::npos);
                 Require(text.find(ui::Translate(ui::UiText::Diagnostics, menu.GetLanguage())) == std::string::npos);
                 Require(text.find(ui::Translate(ui::UiText::ActionPreviews, menu.GetLanguage())) == std::string::npos);

@@ -414,6 +414,22 @@ struct TaskController::State {
             for (const auto& [key, value] : visual->TaskContextValues(owner.visual))
                 owner.receiver->Context().SetValue(owner.logical, key, value);
         }
+        SyncReactionVersions();
+    }
+    void SyncReactionVersions() {
+        std::set<std::uint64_t> live;
+        for (const auto& context : Context().Owners())
+            if (!context.hit_effects.empty()) {
+                live.insert(context.token.value);
+                auto [version, added] = reaction_versions.try_emplace(context.token.value, 0);
+                if (added)
+                    version->second = ++next_reaction_version;
+            }
+        for (auto it = reaction_versions.begin(); it != reaction_versions.end();)
+            if (!live.count(it->first))
+                it = reaction_versions.erase(it);
+            else
+                ++it;
     }
     void Publish() {
         status.pending = pending ? std::optional<TaskKey>(pending->selection.task) : std::nullopt;
@@ -867,6 +883,15 @@ void TaskController::Service(double seconds, std::uint64_t frame, bool allow_sta
             state.active->next.reset();
             state.active->player->Stop(TaskExitReason::Failed);
         }
+    } catch (...) {
+        state.status.error = "unknown task controller failure";
+        if (state.pending)
+            state.EndState(state.pending->selection, state.pending->state, TaskExitReason::Failed);
+        state.pending.reset();
+        if (state.active) {
+            state.active->next.reset();
+            state.active->player->Stop(TaskExitReason::Failed);
+        }
     }
     state.Publish();
 }
@@ -887,23 +912,17 @@ HitControlInputs TaskController::ReactionState() const {
         out.visual_source = reaction->source;
         out.visual_occurrence = reaction->occurrence;
     }
-    std::set<std::uint64_t> live;
     for (const auto& context : state_->Context().Owners())
         if (!context.hit_effects.empty()) {
-            live.insert(context.token.value);
-            auto [version, added] = state_->reaction_versions.try_emplace(context.token.value, 0);
-            if (added)
-                version->second = ++state_->next_reaction_version;
+            const auto found = state_->reaction_versions.find(context.token.value);
+            const auto version = found != state_->reaction_versions.end()
+                                     ? found->second
+                                     : static_cast<std::uint32_t>(context.token.value);
             for (auto effect : context.hit_effects) {
-                effect.version = version->second;
+                effect.version = version;
                 out.effects.push_back(std::move(effect));
             }
         }
-    for (auto it = state_->reaction_versions.begin(); it != state_->reaction_versions.end();)
-        if (!live.count(it->first))
-            it = state_->reaction_versions.erase(it);
-        else
-            ++it;
     return out;
 }
 void TaskController::ApplyPlaybackEffect(const AcceptedPlaybackEffect& value) {

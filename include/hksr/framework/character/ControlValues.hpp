@@ -1,5 +1,6 @@
 #pragma once
 #include <hksr/control/ActorControlSession.hpp>
+#include <hksr/framework/character/FollowTypes.hpp>
 #include <optional>
 
 namespace hksr::framework {

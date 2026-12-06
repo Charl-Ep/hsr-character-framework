@@ -9,13 +9,15 @@ void TestTimelinePolicy() {
     hksr::api::TimelineAssetInfo r;
     r.complete = true;
     check(!OnlyAuditedEnvironmentTracks(r));
-    r.tracks = {{"UnityEngine.Timeline.MarkerTrack", false, 0}};
+    r.tracks = {{"UnityEngine.Timeline.MarkerTrack", false, 0, hksr::api::TimelineTrackKind::Marker}};
     check(!OnlyAuditedEnvironmentTracks(r));
-    r.tracks.push_back({"RPGTools.Timeline.LightControlTrack", false, 0});
+    r.tracks.push_back({"RPGTools.Timeline.LightControlTrack", false, 0, hksr::api::TimelineTrackKind::EnvironmentLight});
     check(OnlyAuditedEnvironmentTracks(r));
-    r.tracks.push_back({"RPGTools.Timeline.EnvironmentSyetem.EnviroSysAdjustLevelTrack", false, 0});
+    r.tracks.push_back(
+        {"RPGTools.Timeline.EnvironmentSyetem.EnviroSysAdjustLevelTrack", false, 0,
+         hksr::api::TimelineTrackKind::EnvironmentLight});
     check(OnlyAuditedEnvironmentTracks(r));
-    r.tracks.push_back({"Test.LightDecoration", true, 0});
+    r.tracks.push_back({"Test.LightDecoration", true, 0, hksr::api::TimelineTrackKind::Other});
     check(OnlyAuditedEnvironmentTracks(r));
     r.tracks.back().muted = false;
     check(!OnlyAuditedEnvironmentTracks(r));
@@ -23,7 +25,7 @@ void TestTimelinePolicy() {
     r.tracks[0].markers = 1;
     check(!OnlyAuditedEnvironmentTracks(r));
     r.tracks[0].markers = 0;
-    r.tracks.push_back({"UnityEngine.Timeline.AnimationTrack", false, 0});
+    r.tracks.push_back({"UnityEngine.Timeline.AnimationTrack", false, 0, hksr::api::TimelineTrackKind::Other});
     check(!OnlyAuditedEnvironmentTracks(r));
     r.tracks.pop_back();
     r.complete = false;

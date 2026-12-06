@@ -1,7 +1,10 @@
 {
   "package": "CharacterFramework",
   "version": "@PROJECT_VERSION@",
+  "display_version": "@HKSR_FRAMEWORK_DISPLAY_VERSION@",
+  "build_id": "@HKSR_FRAMEWORK_BUILD_ID@",
   "sdk_version": "@HksrApi_VERSION@",
+  "sdk_display_version": "@HksrApi_DISPLAY_VERSION@",
   "license": "WTFPL",
   "build_configuration": "$<CONFIG>",
   "build_flavor": "@HKSR_DISTRIBUTION_FLAVOR@"

@@ -13,6 +13,49 @@ void Check(bool value) {
     if (!value)
         throw std::runtime_error("character task directory test failed");
 }
+void IndependentNpcActions() {
+    auto library = std::make_shared<NpcActionLibrary>();
+    auto shared = std::make_shared<NpcActionPackage>();
+    shared->id = "girl";
+    shared->display_name = "Girl";
+    shared->actions.emplace("standby", NpcActionDefinition{{"StandBy", "standby.anim", "", {}}, "Stand by"});
+    library->packages.emplace(shared->id, shared);
+    auto unrelated = std::make_shared<NpcActionPackage>(*shared);
+    unrelated->id = "other";
+    library->packages.emplace(unrelated->id, unrelated);
+    auto bundled = std::make_shared<NpcActionPackage>();
+    bundled->id = "actor-local";
+    bundled->display_name = "Local";
+    bundled->actions.emplace("attack1", NpcActionDefinition{{"Attack1", "attack1.anim", "", {}, false}, "Attack 1"});
+    library->packages.emplace(bundled->id, bundled);
+
+    ApplicationSnapshot snapshot;
+    SceneCharacterStatus actor;
+    actor.id = 44;
+    actor.active = true;
+    actor.creations = 1;
+    actor.package.direct_visual.emplace();
+    actor.package.action_packages = {shared->id};
+    actor.local_actions_id = bundled->id;
+    actor.npc_action_library = library;
+    snapshot.characters.push_back(actor);
+
+    const auto independent = CharacterTasks(snapshot, actor.id);
+    Check(independent.size() == 2 && independent.front().query.availability == TaskAvailability::Available &&
+          independent.back().query.availability == TaskAvailability::Available);
+    const auto find_pkg = [&](const std::string& pkg_id, const std::string& key) {
+        return std::any_of(independent.begin(), independent.end(), [&](const auto& entry) {
+            const auto& selection = std::get<SelectCharacterAction>(entry.command);
+            const auto& action = std::get<NpcMotion>(selection.action.request);
+            return action.package && action.package->package_id == pkg_id && action.package->action_key == key;
+        });
+    };
+    Check(find_pkg(shared->id, "standby") && find_pkg(bundled->id, "attack1"));
+
+    snapshot.characters.front().package.direct_visual->freestyle_character = "OfficialNpc";
+    const auto freestyle = CharacterTasks(snapshot, actor.id);
+    Check(freestyle.size() == 2 && freestyle.front().query.availability == TaskAvailability::Unavailable);
+}
 void Scripts() {
     const auto document = Json::parse(R"({
       "format":"hksr.task-catalog","id":"directory","domain":"battle",
@@ -257,6 +300,7 @@ void DeathVariants() {
 }
 }
 void TestCharacterTaskDirectory() {
+    IndependentNpcActions();
     Scripts();
     Reactions();
     DeathVariants();

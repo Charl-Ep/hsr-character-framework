@@ -7,12 +7,13 @@
 #include <hksr/framework/appearance/NpcModels.hpp>
 #include <hksr/framework/appearance/AppearanceModel.hpp>
 #include <hksr/framework/character/CharacterInstance.hpp>
-#include <hksr/framework/presentation/model/ModelActionHandoff.hpp>
+#include <hksr/framework/character/ModelActionHandoff.hpp>
 #include <hksr/framework/character/CharacterSession.hpp>
-#include <hksr/presentation/events/NpcEventBindings.hpp>
+#include <hksr/bindings/NpcEventBindings.hpp>
 #include <algorithm>
 #include <Windows.h>
 #include <map>
+#include <set>
 #include <memory>
 #include <iostream>
 #include <stdexcept>
@@ -58,8 +59,10 @@ unsigned npc_motion_calls = 0;
 bool visual_mode = false, expect_payload = true, supply_fault = false;
 unsigned source_loads = 0, source_releases = 0, weapon_defaults = 0, visual_reads = 0;
 std::vector<std::unique_ptr<Node>> objects;
-std::map<int, void*> handles;
-int next = 0, info, writes = 0, destroys = 0;
+std::map<int, void *> handles;
+int next = 0, info, writes = 0, destroys = 0, payload_destroys = 0, mesh_reads = 0, bone_reads = 0;
+void *expected_material_template = &source_material;
+std::vector<void *> material_templates;
 bool missing_bone = false, material_fault = false, restore_fault = false;
 bool unload_on_assignment = false;
 bool free_fault = false;
@@ -76,6 +79,119 @@ void CheckAt(bool ok, int line) {
     }
 }
 #define Check(value) CheckAt((value), __LINE__)
+
+struct RetentionState {
+    api::MaterialDrainPhase phase = api::MaterialDrainPhase::Retained;
+    unsigned captures = 0, observes = 0, closes = 0;
+};
+struct ExpressionState {
+    unsigned prepares = 0, binds = 0, sets = 0, resets = 0, seals = 0;
+    bool art_ended = false;
+};
+class TestActorExpression final : public api::ActorExpressionProfile {
+    std::shared_ptr<ExpressionState> state_;
+    api::ExpressionProfileBinding binding_;
+    api::ExpressionProfileResult Result(api::ExpressionProfilePhase phase) {
+        api::ExpressionProfileResult out;
+        out.phase = phase;
+        out.available_poses = {"smile"};
+        return out;
+    }
+
+  public:
+    explicit TestActorExpression(std::shared_ptr<ExpressionState> state) : state_(std::move(state)) {}
+    api::ExpressionProfileResult Prepare(const api::ActorExpressionProfileInput &input) override {
+        Check(input.graph_asset == "Girl.asset" && input.poses.size() == 1);
+        ++state_->prepares;
+        return Result(api::ExpressionProfilePhase::Prepared);
+    }
+    api::ExpressionProfileResult Bind(api::ExpressionProfileBinding binding) override {
+        Check(binding.private_art == &game_object && binding.current && binding.current());
+        binding_ = std::move(binding);
+        ++state_->binds;
+        state_->art_ended = false;
+        return Result(api::ExpressionProfilePhase::Ready);
+    }
+    api::ExpressionProfileResult Observe() override {
+        return Result(binding_.current && binding_.current() ? api::ExpressionProfilePhase::Ready
+                                                             : api::ExpressionProfilePhase::Waiting);
+    }
+    api::ExpressionProfileResult SetPose(const std::string &pose, float) override {
+        Check(pose == "smile" && binding_.current && binding_.current());
+        ++state_->sets;
+        auto out = Result(api::ExpressionProfilePhase::Ready);
+        out.native_attempted = out.native_returned = true;
+        return out;
+    }
+    api::ExpressionProfileResult Reset(float) override {
+        Check(binding_.current && binding_.current());
+        ++state_->resets;
+        auto out = Result(api::ExpressionProfilePhase::Ready);
+        out.native_attempted = out.native_returned = true;
+        return out;
+    }
+    void SealBeforeRelease(api::ModelBindingToken token) override {
+        if (binding_.model.model == token.model && binding_.model.generation == token.generation &&
+            binding_.current) {
+            Check(renderer.materials != &source_materials); // expression seals before renderer restore
+            ++state_->seals;
+            binding_.current = {};
+        }
+    }
+    void OwnerEnded() override {
+        binding_.current = {};
+    }
+    api::ExpressionProfileResult Close() override {
+        binding_.current = {};
+        return Result(state_->art_ended ? api::ExpressionProfilePhase::Closed
+                                        : api::ExpressionProfilePhase::Closing);
+    }
+};
+class RetainedConsumers final : public api::MaterialConsumerDrain {
+    std::shared_ptr<RetentionState> state_;
+
+  public:
+    explicit RetainedConsumers(std::shared_ptr<RetentionState> state) : state_(std::move(state)) {}
+    api::MaterialDrainResult Arm(api::CharacterModelComponent *,
+                                 const api::MaterialConsumerInput &input) override {
+        Check(input.private_art == &game_object && input.owned_materials.size() == 1 &&
+              input.owned_texture_uses.size() == 1);
+        api::MaterialDrainResult out;
+        out.phase = api::MaterialDrainPhase::Watching;
+        return out;
+    }
+    api::MaterialDrainResult CaptureBeforeRelease() override {
+        Check(renderer.materials != &source_materials && renderer.mesh != &source_mesh);
+        ++state_->captures;
+        api::MaterialDrainResult out;
+        out.phase = api::MaterialDrainPhase::Captured;
+        return out;
+    }
+    api::MaterialDrainResult Observe() override {
+        Check(renderer.materials == &source_materials && renderer.mesh == &source_mesh);
+        ++state_->observes;
+        api::MaterialDrainResult out;
+        out.phase = state_->phase;
+        if (out.phase == api::MaterialDrainPhase::Retained)
+            out.retained_textures = 1;
+        if (out.phase == api::MaterialDrainPhase::Unknown)
+            out.errors = {"captured cache texture property unread"};
+        return out;
+    }
+    void OwnerEnded() override {}
+    api::MaterialDrainResult CloseUnsubmitted() override {
+        api::MaterialDrainResult out;
+        out.phase = api::MaterialDrainPhase::Closed;
+        return out;
+    }
+    api::MaterialDrainResult Close() override {
+        Check(state_->phase == api::MaterialDrainPhase::Clear);
+        ++state_->closes;
+        api::MaterialDrainResult out;
+        out.phase = api::MaterialDrainPhase::Closed;
+        return out;
+    }
+};
 template <class T> api::Method M(T f) {
     return {reinterpret_cast<void*>(f), &info};
 }
@@ -128,6 +244,8 @@ void __fastcall Destroy(Node* p, void*) {
         Check(!renderer.alive || (renderer.mesh == &source_mesh && renderer.materials == &source_materials &&
                                   renderer.bones == &source_bones));
     ++destroys;
+    if (p->kind != "GameObject")
+        ++payload_destroys;
     p->alive = false;
     if (p == &game_object || game_object.parent == p) {
         game_object.alive = false;
@@ -180,8 +298,9 @@ void __fastcall Bias(Node*, float, void*) {}
 int __fastcall Dimension(Node*, void*) {
     return 2;
 }
-void __fastcall MaterialCtor(Node* p, void* original, void*) {
-    Check(p->owned && original == &source_material);
+void __fastcall MaterialCtor(Node *p, void *original, void *) {
+    Check(p->owned && original == expected_material_template);
+    material_templates.push_back(original);
     p->alive = true;
     if (material_fault)
         RaiseException(0xE0600001, 0, 0, nullptr);
@@ -230,13 +349,15 @@ void* __fastcall Find(void* root, Node* path, void*) {
     Check(root == &art && path->text == "Main/Root_M");
     return missing_bone ? nullptr : &bone;
 }
-void* __fastcall GetMesh(Node* p, void*) {
+void *__fastcall GetMesh(Node *p, void *) {
+    ++mesh_reads;
     return p->mesh;
 }
 void* __fastcall GetMaterials(Node* p, void*) {
     return p->materials;
 }
-void* __fastcall GetBones(Node* p, void*) {
+void *__fastcall GetBones(Node *p, void *) {
+    ++bone_reads;
     return p->bones;
 }
 __declspec(noinline) void __fastcall Unload(api::CharacterModelComponent*, bool, void*) {
@@ -524,6 +645,28 @@ framework::ModelAssetInput Input() {
     return in;
 }
 }
+struct RigState {
+    int prepares = 0, closes = 0;
+    bool fail = false;
+};
+class TestSecondaryMotion final : public hksr::api::ArtSecondaryMotion {
+    std::shared_ptr<RigState> state_;
+    hksr::api::ArtSecondaryMotionResult status_;
+  public:
+    explicit TestSecondaryMotion(std::shared_ptr<RigState> state) : state_(std::move(state)) {}
+    void ConfigureSimulation(hksr::api::SecondaryMotionSimulation) override {}
+    hksr::api::ArtSecondaryMotionResult Prepare(void* private_art, const hksr::api::ArtSecondaryMotionInput& input) override {
+        Check(private_art == &game_object && game_object.parent && !game_object.parent->active &&
+              renderer.mesh == &source_mesh && input.nodes.size() == 1);
+        ++state_->prepares; status_.started = true; status_.prepared = !state_->fail;
+        if (state_->fail) status_.errors = {"rig construction partial failure"};
+        return status_;
+    }
+    hksr::api::ArtSecondaryMotionResult Close() override {
+        if (!status_.closed) ++state_->closes;
+        status_.closing = status_.closed = true; status_.prepared = false; return status_;
+    }
+};
 void TestModelAssets() {
     source_materials.slots = {&source_material};
     source_bones.slots = {&bone};
@@ -549,7 +692,18 @@ void TestModelAssets() {
     std::vector<framework::ModelRendererTarget> targets{{"Body", &renderer, &source_mesh, &source_materials}};
     auto input = Input();
     {
-        framework::ModelAssets closed(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch rig_overlay(TestAppearanceProviders(refs, lifetime, renderers));
+        auto rig_input = input;
+        rig_input.secondary_motion.emplace();
+        api::SceneObjects unused_scene({});
+        const auto before = writes;
+        rig_overlay.PrepareAndApply(nullptr, nullptr, nullptr, services, unused_scene, rig_input);
+        Check(!rig_overlay.Status().published && rig_overlay.Status().errors.size() == 1 && writes == before && handles.empty());
+        Check(rig_overlay.Close().complete);
+    }
+    {
+        framework::ModelAssets closed(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
         Check(closed.Close().complete);
         bool rejected = false;
         try {
@@ -560,7 +714,8 @@ void TestModelAssets() {
         Check(rejected && handles.empty());
     }
     {
-        framework::ModelAssets assets(TestModelServices(refs, lifetime, renderers));
+        framework::ModelAssets assets(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
         const auto prepared = assets.Prepare(services, input, &art, targets);
         Check(prepared.result.complete && prepared.meshes.size() == 1 && prepared.materials.size() == 1 &&
               writes == 0 && !handles.empty());
@@ -569,7 +724,8 @@ void TestModelAssets() {
         Check(!assets.Close().complete && assets.Close().complete && handles.empty() && destroys == 3);
     }
     {
-        framework::ModelAssets assets(TestModelServices(refs, lifetime, renderers));
+        framework::ModelAssets assets(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
         missing_bone = true;
         const auto before = writes;
         const auto failed = assets.Prepare(services, input, &art, targets);
@@ -578,7 +734,8 @@ void TestModelAssets() {
         Check(!assets.Close().complete && assets.Close().complete && handles.empty());
     }
     {
-        framework::ModelAssets assets(TestModelServices(refs, lifetime, renderers));
+        framework::ModelAssets assets(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
         material_fault = true;
         const auto failed = assets.Prepare(services, input, &art, targets);
         material_fault = false;
@@ -586,7 +743,8 @@ void TestModelAssets() {
         Check(!assets.Close().complete && assets.Close().complete && handles.empty());
     }
     {
-        framework::ModelAssets assets(TestModelServices(refs, lifetime, renderers));
+        framework::ModelAssets assets(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
         auto template_input = input;
         template_input.manifest.materials = framework::MaterialSource::Template;
         template_input.materials = {};
@@ -596,7 +754,8 @@ void TestModelAssets() {
         Check(!assets.Close().complete && assets.Close().complete && handles.empty());
     }
     {
-        framework::ModelAssets assets(TestModelServices(refs, lifetime, renderers));
+        framework::ModelAssets assets(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
         Check(assets.Prepare(services, input, &art, targets).result.complete && assets.Apply().complete);
         restore_fault = true;
         const auto before = destroys;
@@ -604,13 +763,68 @@ void TestModelAssets() {
         restore_fault = false;
         Check(!assets.Close().complete && assets.Close().complete && handles.empty());
     }
+    {
+        Node template0, template1, template2, template3;
+        source_materials.slots = {&template0, &template1, &template2, &template3};
+        expected_material_template = &template2;
+        material_templates.clear();
+        auto five = input;
+        five.manifest.meshes[0].index_count = 15;
+        five.manifest.meshes[0].submeshes = {{0, 3}, {3, 3}, {6, 3}, {9, 3}, {12, 3}};
+        five.manifest.meshes[0].material_template_slots = {2, 2, 2, 2, 2};
+        five.meshes[0].indices = {0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2};
+        five.materials.materials.clear();
+        for (unsigned i = 0; i < 5; ++i) {
+            auto description = input.materials.materials.front();
+            description.slot = i;
+            if (i == 4)
+                description.properties.clear(); // official patch inherits template texture
+            five.materials.materials.push_back(description);
+        }
+        framework::ModelAssets assets(api::RendererAccess(renderers),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
+        auto prepared = assets.Prepare(services, five, &art, targets);
+        Check(prepared.result.complete && prepared.materials.size() == 5 && assets.Apply().complete);
+        auto *slots = static_cast<Node *>(renderer.materials);
+        Check(slots->slots.size() == 5 &&
+              std::set<void *>(slots->slots.begin(), slots->slots.end()).size() == 5);
+        Check(material_templates == std::vector<void *>(5, &template2));
+        Check(!assets.Close().complete && assets.Close().complete && handles.empty());
+        source_materials.slots = {&source_material};
+        expected_material_template = &source_material;
+    }
+    {
+        Node shadow;
+        source_materials.slots = {&source_material, &shadow};
+        auto face = input;
+        face.manifest.meshes.clear();
+        face.meshes.clear();
+        face.manifest.material_only_roles = {{"Face", {0}}};
+        face.shapes = framework::ShapeData::MatchingTemplate;
+        // Missing all Mesh/Bones methods is intentional: Face-only must never call them.
+        api::RendererMethods only_materials{{}, {}, M(GetMaterials), M(SetMaterials)};
+        framework::ModelAssets assets(api::RendererAccess(only_materials),
+                                      std::make_shared<api::UnityObjectResources>(refs, lifetime));
+        const auto meshes_before = mesh_reads, bones_before = bone_reads;
+        const std::vector<framework::ModelRendererTarget> face_targets{
+            {"Face", &renderer, nullptr, &source_materials, &source_materials}};
+        const auto prepared = assets.Prepare(services, face, &art, face_targets);
+        Check(prepared.result.complete && prepared.meshes.empty() && prepared.palettes.empty() &&
+              assets.Apply().complete);
+        auto *slots = static_cast<Node *>(renderer.materials);
+        Check(slots->slots.size() == 2 && slots->slots[0] != &source_material && slots->slots[1] == &shadow);
+        Check(renderer.mesh == &source_mesh && renderer.bones == &source_bones &&
+              mesh_reads == meshes_before && bone_reads == bones_before);
+        Check(!assets.Close().complete && assets.Close().complete && handles.empty());
+        source_materials.slots = {&source_material};
+    }
     component_list.slots = {&renderer};
     api::SceneObjects scene({M(SceneTransform), M(Components), M(Name), M(Equal)});
     auto* model_component = reinterpret_cast<api::CharacterModelComponent*>(&model);
     ReleaseResolver resolver;
-    api::InstallModelReleaseHooks(resolver);
+    api::BindModelReleaseHooks(resolver);
     {
-        framework::ModelEpoch epoch(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch epoch(TestAppearanceProviders(refs, lifetime, renderers));
         epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         Check(epoch.Status().published && renderer.mesh != &source_mesh);
         Unload(model_component, false, &info);
@@ -620,7 +834,7 @@ void TestModelAssets() {
         Check(!epoch.Close().complete && epoch.Status().detached);
         // Same model component can load another Art while the previous private
         // resources finish destruction; old token cannot unregister the new one.
-        framework::ModelEpoch next_epoch(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch next_epoch(TestAppearanceProviders(refs, lifetime, renderers));
         next_epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         Check(next_epoch.Status().published);
         Check(epoch.Close().complete);
@@ -629,7 +843,7 @@ void TestModelAssets() {
               handles.empty());
     }
     {
-        framework::ModelEpoch epoch(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch epoch(TestAppearanceProviders(refs, lifetime, renderers));
         material_fault = true;
         epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         material_fault = false;
@@ -637,7 +851,7 @@ void TestModelAssets() {
         Check(!epoch.Close().complete && epoch.Close().complete && handles.empty());
     }
     {
-        framework::ModelEpoch epoch(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch epoch(TestAppearanceProviders(refs, lifetime, renderers));
         unload_on_assignment = true;
         epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         Check(epoch.Status().release_seen && !epoch.Status().published && !epoch.Status().publication.complete);
@@ -647,7 +861,7 @@ void TestModelAssets() {
     }
     Check(model_unloads == 4);
     {
-        framework::ModelEpoch epoch(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch epoch(TestAppearanceProviders(refs, lifetime, renderers));
         renderer.alive = true;
         epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         Check(epoch.Status().published);
@@ -679,7 +893,7 @@ void TestModelAssets() {
         npc.Create(create);
         framework::NpcModels models(
             npc, npc_world, payload,
-            TestModelServices(refs, lifetime, renderers, entity_methods, api::ModelAccess(model_methods)));
+            TestAppearanceProviders(refs, lifetime, renderers, entity_methods, api::ModelAccess(model_methods)));
         models.Service(frame, services, scene);
         Check(models.Status().incarnations == 0);
         model_loaded = true;
@@ -717,7 +931,7 @@ void TestModelAssets() {
         npc.Create(create);
         framework::NpcModels models(
             npc, npc_world, payload,
-            TestModelServices(refs, lifetime, renderers, entity_methods, api::ModelAccess(model_methods)));
+            TestAppearanceProviders(refs, lifetime, renderers, entity_methods, api::ModelAccess(model_methods)));
         models.Service(frame, services, scene);
         Check(models.Active()->published);
         Unload(model_component, false, &info);
@@ -731,19 +945,39 @@ void TestModelAssets() {
         Check(models.Status().closed && npc.Status().closed && entity_reads == reads && handles.empty());
     }
     {
-        framework::ModelEpoch old(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch old(TestAppearanceProviders(refs, lifetime, renderers));
         old.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         const auto before = destroys;
         free_fault = true;
         Check(!old.Close().complete && old.Status().detached && destroys == before + 3);
         // Unknown GC Free outcome stays unresolved, but cannot block native
         // disposal or registration of a new model incarnation after restoration.
-        framework::ModelEpoch next_epoch(TestModelServices(refs, lifetime, renderers));
+        framework::ModelEpoch next_epoch(TestAppearanceProviders(refs, lifetime, renderers));
         next_epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
         Check(next_epoch.Status().published && !old.Close().complete);
         Check(!next_epoch.Close().complete && next_epoch.Close().complete && handles.empty());
         // The substitute removed the handle before throwing. Production cannot
         // know that; old remains explicitly unresolved, not "success by test".
+    }
+    {
+        renderer.alive = true;
+        auto retention = std::make_shared<RetentionState>();
+        auto factory = [retention] { return std::make_unique<RetainedConsumers>(retention); };
+        framework::ModelEpoch epoch(TestAppearanceProviders(refs, lifetime, renderers, {}, api::ModelAccess({}),
+                                                      api::ArtAdmission({}), factory));
+        epoch.PrepareAndApply(model_component, &game_object, &game_object, services, scene, input);
+        Check(epoch.Status().published);
+        const auto destroyed = payload_destroys;
+        Check(!epoch.Close().complete && epoch.Status().detached && retention->captures == 1 &&
+              payload_destroys == destroyed);
+        // Detached old payload must not hold the model slot hostage. Its cache
+        // can finish later when the official model unloads, without a second capture.
+        Unload(model_component, false, &info);
+        Check(!epoch.Close().complete && payload_destroys == destroyed && retention->captures == 1);
+        retention->phase = api::MaterialDrainPhase::Clear;
+        for (int i = 0; i < 4 && !epoch.Status().closed; ++i)
+            epoch.Close();
+        Check(epoch.Status().closed && payload_destroys == destroyed + 3 && handles.empty());
     }
     // Complete private-appearance assembly using the SAME asset operations and
     // real local unload hooks, not a mocked orchestration service.
@@ -765,13 +999,14 @@ void TestModelAssets() {
     appearance.character_config = appearance.weapon_config = "character.config";
     {
         framework::AppearanceModel owned(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         owned.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
         Check(owned.Status().prepared && renderer.mesh != &source_mesh && source_renderer.mesh == &source_mesh);
         // This substitute's typed component query returns a pre-existing
         // support object; no serialization/Add should be required for it.
         api::ComponentConfig support_calls({});
-        owned.PrepareLookSupport({objects_source, scene, arrays, visuals, support_calls}, "unused.prefab");
+        owned.PrepareLookSupport({objects_source, scene, arrays, visuals, support_calls}, "unused.prefab",
+                                 [&] { return std::make_unique<api::LookSupport>(visual_refs, lifetime); });
         Check(owned.Look().existing && owned.Look().prepared);
         owned.Submit(objects_source, visual_component);
         Check(owned.Slot().adopted && owned.Slot().previous_art_releases == 1 && weapon_defaults == 1);
@@ -783,7 +1018,7 @@ void TestModelAssets() {
         visual_model.current = &prefab;
         material_fault = true;
         framework::AppearanceModel failed(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         failed.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
         material_fault = false;
         Check(!failed.Status().prepared && !failed.Slot().supply_attempted);
@@ -793,7 +1028,7 @@ void TestModelAssets() {
         visual_model.current = &prefab;
         supply_fault = true;
         framework::AppearanceModel faulted(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         faulted.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
         faulted.Submit(objects_source, visual_component);
         supply_fault = false;
@@ -805,7 +1040,7 @@ void TestModelAssets() {
     {
         visual_model.current = &prefab;
         framework::AppearanceModel cancelled(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         cancelled.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
         cancelled.OwnerGone(); // owner ended between preparation and submission
         bool rejected = false;
@@ -820,7 +1055,7 @@ void TestModelAssets() {
     {
         visual_model.current = &prefab;
         framework::AppearanceModel natural(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         natural.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
         natural.Submit(objects_source, visual_component);
         Unload(visual_component, true, &info);
@@ -832,7 +1067,7 @@ void TestModelAssets() {
     {
         visual_model.current = &prefab;
         framework::AppearanceModel uncertain(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         uncertain.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
         uncertain.Submit(objects_source, visual_component);
         restore_fault = true;
@@ -857,13 +1092,67 @@ void TestModelAssets() {
         visual_model.current = &prefab;
         expect_payload = false;
         framework::AppearanceModel official(
-            TestModelServices(visual_refs, lifetime, renderers, {}, visual_access, admission));
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
         official.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, nullptr);
         official.Submit(objects_source, visual_component);
         Check(official.Slot().adopted && !official.Status().has_payload);
         Check(!official.Close(visuals).complete);
         game_object.alive = renderer.alive = false;
         Check(official.Close(visuals).complete && handles.empty() && source_loads == source_releases);
+    }
+    {
+        visual_model.current = &prefab;
+        expect_payload = true;
+        auto retention = std::make_shared<RetentionState>();
+        auto factory = [retention] { return std::make_unique<RetainedConsumers>(retention); };
+        framework::AppearanceModel owned(
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission, factory));
+        owned.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &input);
+        owned.Submit(objects_source, visual_component);
+        Check(owned.Slot().adopted && retention->captures == 0);
+        const auto destroyed = payload_destroys;
+        const auto leases_before = source_releases;
+        Check(!owned.Close(visuals).complete && retention->captures == 1 && payload_destroys == destroyed);
+        game_object.alive = renderer.alive = false;
+        Check(!owned.Close(visuals).complete && payload_destroys == destroyed &&
+              source_releases == leases_before);
+        retention->phase = api::MaterialDrainPhase::Unknown;
+        Check(!owned.Close(visuals).complete && payload_destroys == destroyed);
+        retention->phase = api::MaterialDrainPhase::Clear;
+        for (int i = 0; i < 4 && !owned.Status().closed; ++i)
+            owned.Close(visuals);
+        Check(owned.Status().closed && payload_destroys == destroyed + 3 && retention->closes == 1 &&
+              retention->captures == 1 && source_loads == source_releases && handles.empty());
+    }
+    {
+        // The same private appearance path invokes the rig while staging is
+        // inactive and BEFORE bone palette/renderer publication, then retains
+        // the builder through partial failure and official Art retirement.
+        auto state = std::make_shared<RigState>();
+        auto factory = [state] { return std::make_unique<TestSecondaryMotion>(state); };
+        framework::AppearanceProviders provider{
+            std::make_shared<api::ModelServices>(
+                api::ModelServiceBindings{{}, visual_access, admission,
+                                          [] { return std::make_unique<TestEmptyMaterialConsumers>(); }}, factory),
+            api::RendererAccess(renderers), std::make_shared<api::UnityObjectResources>(visual_refs, lifetime)};
+        auto rig_input = input; rig_input.secondary_motion.emplace(); rig_input.secondary_motion->nodes.resize(1);
+        visual_model.current = &prefab;
+        framework::AppearanceModel owned(provider);
+        owned.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &rig_input);
+        Check(owned.Status().prepared && state->prepares == 1 && state->closes == 0);
+        owned.Submit(objects_source, visual_component); Check(owned.Slot().adopted);
+        owned.Close(visuals); Check(state->closes == 1);
+        game_object.alive = renderer.alive = false;
+        for (int i = 0; i < 4 && !owned.Status().closed; ++i) owned.Close(visuals);
+        Check(owned.Status().closed && handles.empty() && source_loads == source_releases);
+        state->fail = true; visual_model.current = &prefab;
+        const auto before = writes;
+        framework::AppearanceModel failed(provider);
+        failed.Prepare(services, scene, visuals, configs, appearance, framework::VisualRoot::Prefab, &rig_input);
+        Check(!failed.Status().prepared && failed.Status().errors.size() == 1 && writes == before && !failed.Slot().started);
+        failed.Close(visuals); game_object.alive = renderer.alive = false;
+        for (int i = 0; i < 4 && !failed.Status().closed; ++i) failed.Close(visuals);
+        Check(failed.Status().closed && state->prepares == 2 && state->closes == 2 && handles.empty());
     }
     // Source selection, private appearance and extra events share one actual
     // api::EntityCreationSession. These checks exercise production coordinators, not an
@@ -910,7 +1199,7 @@ void TestModelAssets() {
                 [&](api::EntityOrigin origin) { character_births.push_back(origin); });
         };
         framework::CharacterMethods methods{create_npc,
-                                            TestModelServices(visual_refs, lifetime, renderers, entity_methods,
+                                            TestAppearanceProviders(visual_refs, lifetime, renderers, entity_methods,
                                                               api::ModelAccess(owned_model), admission)};
         framework::CharacterPackage package;
         package.source = framework::SourceKind::External;
@@ -1028,6 +1317,7 @@ void TestModelAssets() {
         failed.Create(create);
         failed.Service(frame, appearance_services, types);
         material_fault = false;
+        Check(!failed.AppearanceConsumer()->Active() && !failed.AppearanceConsumer()->Status().errors.empty());
         const auto failed_loads = source_loads, failed_registrations = event_registers;
         failed.Service(frame, appearance_services, types);
         Check(failed.Creation().create_returned && !failed.Creation().removal_requested &&
@@ -1046,7 +1336,7 @@ void TestModelAssets() {
         api::EntityCreationSession paused_npc(api::EntityOwner{}, M(CreateNpc), entity_methods, visual_refs);
         paused_npc.Create(create);
         framework::NpcAppearance paused(paused_npc, npc_world, appearance, payload, framework::VisualRoot::Prefab, "",
-                                        methods.models);
+                                        methods.appearance);
         paused.Service(frame, appearance_services);
         Check(paused.Active()->Slot().adopted && !paused.InputsDetached());
         paused.SetEnabled(false);
@@ -1144,7 +1434,7 @@ void TestModelAssets() {
         complete_model.root_offset = offsetof(VisualModel, root);
         complete_model.has_root_field = true;
         auto complete_methods = methods;
-        complete_methods.models = TestModelServices(visual_refs, lifetime, renderers, entity_methods,
+        complete_methods.appearance = TestAppearanceProviders(visual_refs, lifetime, renderers, entity_methods,
                                                     api::ModelAccess(complete_model), admission);
         framework::CharacterInstance complete(npc_world, package, payload, "", complete_methods, event_services,
                                               framework::VisualRoot::Prefab);
@@ -1303,6 +1593,74 @@ void TestModelAssets() {
         session.Service(foreign, appearance_services, types);
         session.Service(foreign, appearance_services, types);
         Check(session.Status().closed && handles.empty() && source_loads == source_releases);
+        {
+            visual_model.current = &prefab;
+            expect_payload = true;
+            model_loaded = true;
+            auto expression_state = std::make_shared<ExpressionState>();
+            auto expression_input = std::make_shared<framework::ExpressionProfileInput>();
+            expression_input->native.graph_asset = "Girl.asset";
+            expression_input->native.poses.push_back({"smile", {{"Brow", 1, 1}}, {}, {}});
+            expression_input->choices.push_back({"smile", "Smile"});
+            auto expression_package = package;
+            expression_package.source = framework::SourceKind::External;
+            expression_package.construction = framework::ConstructionKind::MapNpc;
+            expression_package.avatar_id = 0;
+            expression_package.appearance = appearance;
+            expression_package.expression_profile =
+                std::make_shared<const framework::ExpressionProfileDescription>(
+                    framework::ExpressionProfileDescription{
+                        "Girl.asset", framework::ExpressionPoseSource::Package, "poses.json", {}});
+            auto expression_methods = methods;
+            expression_methods.outfit = {};
+            expression_methods.appearance = TestAppearanceProviders(
+                visual_refs, lifetime, renderers, entity_methods, api::ModelAccess(owned_model), admission);
+            expression_methods.expression_profile =
+                [expression_state] { return std::make_unique<TestActorExpression>(expression_state); };
+            framework::CharacterInstance profiled(npc_world, expression_package, payload, "unused.prefab",
+                                                  expression_methods, event_services,
+                                                  framework::VisualRoot::Prefab, {}, expression_input);
+            profiled.Create(create);
+            profiled.Service(frame, appearance_services, types);
+            Check(profiled.AppearanceConsumer()->Active()->Slot().adopted && profiled.Expression() &&
+                  expression_state->prepares == 1 && expression_state->binds == 1 &&
+                  expression_state->sets == 0 && expression_state->resets == 0);
+            std::string expression_error;
+            const auto geometry_writes = writes;
+            Check(profiled.RequestExpression({std::string("smile"), .2f}, expression_error));
+            profiled.Service(frame, appearance_services, types);
+            profiled.Service(frame, appearance_services, types);
+            Check(expression_state->sets == 1 && writes == geometry_writes);
+            Check(profiled.RequestExpression({std::nullopt, .2f}, expression_error));
+            profiled.Service(frame, appearance_services, types);
+            Check(expression_state->resets == 1);
+            Check(profiled.RequestExpression({std::string("smile"), .2f}, expression_error));
+            profiled.Service(frame, appearance_services, types);
+            Check(expression_state->sets == 2);
+            profiled.SetExplorationInputsEnabled(false);
+            profiled.Service(frame, appearance_services, types);
+            Check(expression_state->seals == 1 && expression_state->resets == 1);
+            game_object.alive = renderer.alive = false;
+            profiled.Service(frame, appearance_services, types);
+            profiled.Service(frame, appearance_services, types);
+            visual_model.current = &prefab;
+            model_loaded = true;
+            profiled.SetExplorationInputsEnabled(true);
+            profiled.Service(frame, appearance_services, types);
+            profiled.Service(frame, appearance_services, types);
+            Check(expression_state->prepares == 1 && expression_state->binds == 2 &&
+                  expression_state->sets == 3 &&
+                  expression_state->resets == 1); // rebind once, never per-frame replay
+            profiled.Remove();
+            profiled.Service(frame, appearance_services, types);
+            Check(profiled.Creation().closed && !profiled.Status().closed && expression_state->resets == 1);
+            game_object.alive = renderer.alive = false;
+            expression_state->art_ended = true;
+            profiled.Service(foreign, appearance_services, types);
+            profiled.Service(foreign, appearance_services, types);
+            Check(profiled.Status().closed && handles.empty() && source_loads == source_releases &&
+                  expression_state->sets == 3 && expression_state->resets == 1);
+        }
     }
     api::RemoveModelReleaseHooksAtQuiescentPoint();
     std::cout << "Model asset assembly passed: typed payload to private objects, palette/material arrays, complete "

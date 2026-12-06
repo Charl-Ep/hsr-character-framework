@@ -1,5 +1,7 @@
 #include <hksr/framework/assets/ModelAssets.hpp>
+#include <hksr/unity/VisualObjects.hpp>
 #include <map>
+#include <algorithm>
 #include <set>
 #include <stdexcept>
 
@@ -11,8 +13,9 @@ void* Object(api::ObjectResult result) {
     return result.object;
 }
 }
-ModelAssets::ModelAssets(std::shared_ptr<const api::ModelServices> services)
-    : roots_(services->CreateRoots()), native_(services->CreateNativeObjects()), bindings_(std::move(services)) {}
+ModelAssets::ModelAssets(api::RendererAccess renderers, std::shared_ptr<const api::UnityObjectResources> objects)
+    : roots_(objects->CreateRoots()), native_(objects->CreateNativeObjects()),
+      bindings_(std::move(renderers), std::move(objects)) {}
 void* ModelAssets::Keep(api::ObjectResult object) {
     auto* value = Object(object);
     root_ids_.push_back(0);
@@ -33,7 +36,9 @@ ModelAssetReceipt ModelAssets::Prepare(ModelAssetServices s, const ModelAssetInp
     ModelAssetReceipt out;
     auto& errors = out.result.errors;
     try {
-        if (!art || in.manifest.meshes.empty() || in.meshes.size() != in.manifest.meshes.size())
+        const auto names = AssetRendererRoles(in.manifest);
+        const auto mappings = MaterialSlots(in.manifest);
+        if (!art || in.meshes.size() != in.manifest.meshes.size())
             throw std::invalid_argument("model asset/Art inputs incomplete");
         std::map<std::string, const ModelRendererTarget*> roles;
         std::set<void*> renderers;
@@ -46,21 +51,25 @@ ModelAssetReceipt ModelAssets::Prepare(ModelAssetServices s, const ModelAssetInp
             throw std::invalid_argument("texture description/payload count mismatch");
         std::map<std::pair<std::size_t, std::size_t>, const MaterialDescription*> descriptions;
         if (in.manifest.materials == MaterialSource::Package)
-            for (const auto& material : in.materials.materials) {
-                if (material.renderer_role >= in.manifest.meshes.size() ||
-                    material.slot >= in.manifest.meshes[material.renderer_role].submeshes.size() ||
-                    !descriptions.emplace(std::make_pair(material.renderer_role, material.slot), &material).second)
-                    throw std::invalid_argument("material role/slot duplicate or outside mesh description");
+            for (const auto &material : in.materials.materials) {
+                const bool selected = std::any_of(mappings.begin(), mappings.end(), [&](const auto &mapping) {
+                    return mapping.output_role == material.renderer_role &&
+                           mapping.output_slot == material.slot;
+                });
+                if (!selected ||
+                    !descriptions.emplace(std::make_pair(material.renderer_role, material.slot), &material)
+                         .second)
+                    throw std::invalid_argument("material role/slot duplicate or not selected by manifest");
             }
         // These roots are input/scratch only; native resources have a separate
         // owner. A failure never conflates FreeHandle with Unity Destroy.
-        auto* transform_type = Keep(s.objects.ManagedType("UnityEngine", "Transform"));
-        auto* material_type = Keep(s.objects.ManagedType("UnityEngine", "Material"));
+        auto* transform_type = Keep(api::ResolveVisualObjectType(s.objects, api::VisualObjectType::Transform));
+        auto* material_type = Keep(api::ResolveVisualObjectType(s.objects, api::VisualObjectType::Material));
         std::vector<void*> textures(in.materials.textures.size(), nullptr);
         if (in.manifest.materials == MaterialSource::Package)
             for (std::size_t i = 0; i < textures.size(); ++i) {
                 try {
-                    auto* object = Object(s.objects.AllocateObject("UnityEngine", "Texture2D"));
+                    auto* object = Object(api::AllocateVisualObject(s.objects, api::VisualObjectType::Texture2D));
                     auto result =
                         PrepareTexture(*native_, s.texture, object, in.materials.textures[i], in.texture_payloads[i]);
                     if (result.ready)
@@ -73,62 +82,92 @@ ModelAssetReceipt ModelAssets::Prepare(ModelAssetServices s, const ModelAssetInp
                 }
             }
         std::vector<RendererOverride> replacements;
-        for (std::size_t role = 0; role < in.manifest.meshes.size(); ++role) {
-            const auto& d = in.manifest.meshes[role];
+        for (std::size_t role = 0; role < names.size(); ++role) {
+            const auto &name = names[role];
+            const bool writes_mesh = role < in.manifest.meshes.size();
             try {
-                const auto found = roles.find(d.renderer);
+                const auto found = roles.find(name);
                 if (found == roles.end())
                     throw std::runtime_error("no target for authored renderer role");
-                const auto& target = *found->second;
-                MeshPreparation mesh;
-                void* mesh_object = nullptr;
-                if (in.shapes == ShapeData::MatchingTemplate) {
-                    mesh = PrepareTemplateMesh(*native_, s.mesh, s.skinning, s.mesh_templates, target.template_mesh, d,
-                                               in.meshes[role]);
-                    mesh_object = mesh.clone.object;
+                const auto &target = *found->second;
+                void *mesh_object = nullptr;
+                void *bones = nullptr;
+                bool mesh_ready = true, bones_ready = true;
+                std::vector<void *> slots;
+                if (writes_mesh) {
+                    const auto &d = in.manifest.meshes[role];
+                    MeshPreparation mesh;
+                    if (in.shapes == ShapeData::MatchingTemplate) {
+                        mesh = PrepareTemplateMesh(*native_, s.mesh, s.skinning, s.mesh_templates,
+                                                   target.template_mesh, d, in.meshes[role]);
+                        mesh_object = mesh.clone.object;
+                    } else {
+                        mesh_object = Object(api::AllocateVisualObject(s.objects, api::VisualObjectType::Mesh));
+                        mesh =
+                            PrepareFreshMesh(*native_, s.mesh, s.skinning, mesh_object, d, in.meshes[role]);
+                    }
+                    mesh_ready = mesh.ready;
+                    out.meshes.push_back(std::move(mesh));
+                    if (!mesh_ready)
+                        errors.push_back(name + ": " + out.meshes.back().error);
+                    std::vector<void *> paths;
+                    for (const auto &path : d.bone_paths)
+                        paths.push_back(String(s.objects, path));
+                    auto palette =
+                        PrepareBonePalette(*roots_, s.arrays, s.hierarchy, art, transform_type, paths);
+                    if (palette.array.root)
+                        root_ids_.push_back(palette.array.root);
+                    bones = palette.array.array.object;
+                    bones_ready = palette.ready;
+                    if (!bones_ready)
+                        errors.push_back(name + ": " + palette.error);
+                    out.palettes.push_back(std::move(palette));
+                    slots.resize(d.submeshes.size());
                 } else {
-                    mesh_object = Object(s.objects.AllocateObject("UnityEngine", "Mesh"));
-                    mesh = PrepareFreshMesh(*native_, s.mesh, s.skinning, mesh_object, d, in.meshes[role]);
+                    if (!target.instance_materials)
+                        throw std::runtime_error("material-only original slots unavailable");
+                    const auto length = s.arrays.Length(target.instance_materials);
+                    if (!length.read.returned || length.value < 0)
+                        throw std::runtime_error("material-only original slot count unread");
+                    slots.resize(static_cast<std::size_t>(length.value));
+                    for (std::size_t slot = 0; slot < slots.size(); ++slot) {
+                        auto original = s.arrays.Get(target.instance_materials, static_cast<int>(slot));
+                        if (!original.call.returned)
+                            throw std::runtime_error("material-only original slot unread");
+                        slots[slot] = original.object ? Keep(original) : nullptr;
+                    }
                 }
-                const bool mesh_ready = mesh.ready;
-                out.meshes.push_back(std::move(mesh));
-                if (!mesh_ready)
-                    errors.push_back(d.renderer + ": " + out.meshes.back().error);
-                std::vector<void*> paths;
-                paths.reserve(d.bone_paths.size());
-                for (const auto& path : d.bone_paths)
-                    paths.push_back(String(s.objects, path));
-                auto palette = PrepareBonePalette(*roots_, s.arrays, s.hierarchy, art, transform_type, paths);
-                if (palette.array.root)
-                    root_ids_.push_back(palette.array.root);
-                auto* bones = palette.array.array.object;
-                const bool bones_ready = palette.ready;
-                if (!bones_ready)
-                    errors.push_back(d.renderer + ": " + palette.error);
-                out.palettes.push_back(std::move(palette));
                 if (!target.template_materials)
                     throw std::runtime_error("independent material templates missing");
                 const auto count = s.arrays.Length(target.template_materials);
-                if (!count.read.returned || count.value < static_cast<int>(d.submeshes.size()))
-                    throw std::runtime_error("source material slots unavailable or too short");
-                std::vector<void*> slots(d.submeshes.size(), nullptr);
+                if (!count.read.returned || count.value < 0)
+                    throw std::runtime_error("source material slots unavailable");
                 bool slots_ready = true;
-                for (std::size_t slot = 0; slot < slots.size(); ++slot) {
+                for (const auto &mapping : mappings) {
+                    if (mapping.output_role != role)
+                        continue;
+                    const auto slot = mapping.output_slot;
                     try {
-                        auto* source = Keep(s.arrays.Get(target.template_materials, static_cast<int>(slot)));
+                        if (slot >= slots.size())
+                            throw std::runtime_error("material output slot outside original renderer array");
+                        if (mapping.source_slot >= static_cast<std::size_t>(count.value))
+                            throw std::runtime_error("material template slot outside source array");
+                        auto *source = Keep(
+                            s.arrays.Get(target.template_materials, static_cast<int>(mapping.source_slot)));
                         std::vector<TextureBindingInput> bindings;
                         if (in.manifest.materials == MaterialSource::Package) {
                             const auto md = descriptions.find({role, slot});
                             if (md == descriptions.end())
                                 throw std::runtime_error("package material slot missing");
-                            for (const auto& prop : md->second->properties)
+                            for (const auto &prop : md->second->properties)
                                 if (prop.kind == 4) {
-                                    void* texture = nullptr;
+                                    void *texture = nullptr;
                                     if (prop.texture_index >= 0) {
                                         const auto index = static_cast<std::size_t>(prop.texture_index);
                                         if (index >= textures.size() || !textures[index])
                                             throw std::runtime_error("referenced package texture not ready");
                                         texture = textures[index];
+                                        consumers_.owned_texture_uses.push_back({prop.name, texture});
                                     }
                                     bindings.push_back({String(s.objects, prop.name),
                                                         texture,
@@ -136,19 +175,28 @@ ModelAssetReceipt ModelAssets::Prepare(ModelAssetServices s, const ModelAssetInp
                                                         {prop.scale_offset[2], prop.scale_offset[3]}});
                                 }
                         }
-                        auto* material = Object(s.objects.AllocateObject("UnityEngine", "Material"));
-                        auto prepared =
-                            PrepareMaterial(*native_, s.material, s.shader, s.texture, material, source, bindings);
-                        if (prepared.ready)
-                            slots[slot] = material;
-                        else {
-                            slots_ready = false;
-                            errors.push_back(d.renderer + " material " + std::to_string(slot) + ": " + prepared.error);
+                        if (in.manifest.materials == MaterialSource::Template) {
+                            // Reuse unmodified template materials directly; no private native Material
+                            // is allocated or scheduled for destruction, so no material drain is needed.
+                            slots[slot] = source;
+                        } else {
+                            auto *material =
+                                Object(api::AllocateVisualObject(s.objects, api::VisualObjectType::Material));
+                            auto prepared = PrepareMaterial(*native_, s.material, s.shader, s.texture, material,
+                                                            source, bindings);
+                            if (prepared.ready) {
+                                slots[slot] = material;
+                                consumers_.owned_materials.push_back(material);
+                            } else {
+                                slots_ready = false;
+                                errors.push_back(name + " material " + std::to_string(slot) + ": " +
+                                                 prepared.error);
+                            }
+                            out.materials.push_back(std::move(prepared));
                         }
-                        out.materials.push_back(std::move(prepared));
-                    } catch (const std::exception& e) {
+                    } catch (const std::exception &e) {
                         slots_ready = false;
-                        errors.push_back(d.renderer + " material " + std::to_string(slot) + ": " + e.what());
+                        errors.push_back(name + " material " + std::to_string(slot) + ": " + e.what());
                     }
                 }
                 if (slots_ready) {
@@ -156,13 +204,16 @@ ModelAssetReceipt ModelAssets::Prepare(ModelAssetServices s, const ModelAssetInp
                     if (array.root)
                         root_ids_.push_back(array.root);
                     if (!array.ready)
-                        errors.push_back(d.renderer + ": " + array.error);
-                    if (mesh_ready && bones_ready && array.ready)
-                        replacements.push_back({target.renderer, mesh_object, array.array.object, bones});
+                        errors.push_back(name + ": " + array.error);
+                    if (mesh_ready && bones_ready && array.ready) {
+                        replacements.push_back(
+                            {target.renderer, mesh_object, array.array.object, bones, writes_mesh, true});
+                        consumers_.renderers.push_back(target.renderer);
+                    }
                     out.material_arrays.push_back(std::move(array));
                 }
-            } catch (const std::exception& e) {
-                errors.push_back(d.renderer + ": " + e.what());
+            } catch (const std::exception &e) {
+                errors.push_back(name + ": " + e.what());
             }
         }
         // Publish only a complete model override. Collecting independent role
@@ -173,10 +224,15 @@ ModelAssetReceipt ModelAssets::Prepare(ModelAssetServices s, const ModelAssetInp
             out.result = bindings_.Prepare(replacements);
         out.result.complete = out.result.errors.empty();
         prepared_ = out.result.complete;
-    } catch (const std::exception& e) {
+    } catch (const std::exception &e) {
         errors.push_back(e.what());
         out.result.complete = false;
     }
+    return out;
+}
+api::MaterialConsumerInput ModelAssets::ConsumerInput(void *art) const {
+    auto out = consumers_;
+    out.private_art = art;
     return out;
 }
 BindingResult ModelAssets::Apply() {

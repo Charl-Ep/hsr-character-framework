@@ -1,0 +1,735 @@
+{
+  "format": "hksr.npc-action-package",
+  "schema": 1,
+  "id": "official-girl-npc-actions",
+  "display_name": "官方少女探索动作",
+  "default_transition": {
+    "exit": 0.75,
+    "blend": 0.25
+  },
+  "actions": {
+    "girl.akimbo01": {
+      "display_name": "Akimbo01",
+      "indexed_name": "Akimbo01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Akimbo01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.akimbo01hand": {
+      "display_name": "Akimbo01Hand",
+      "indexed_name": "Akimbo01HandBS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01HandBS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01HandLoop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Akimbo01HandAS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01HandAS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo01Loop.fbx"
+        }
+      }
+    },
+    "girl.akimbo02": {
+      "display_name": "Akimbo02",
+      "indexed_name": "Akimbo02BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Akimbo02AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.akimbo02hand": {
+      "display_name": "Akimbo02Hand",
+      "indexed_name": "Akimbo02HandBS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02HandBS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02HandLoop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Akimbo02HandAS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02HandAS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Akimbo02Loop.fbx"
+        }
+      }
+    },
+    "girl.alert01": {
+      "display_name": "Alert01",
+      "indexed_name": "Alert01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Alert01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Alert01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Alert01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Alert01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.attackstandby": {
+      "indexed_name": "AttackStandBy",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Cerydra/Avatar_00/Animation/Avatar_Cerydra_00_Adv_Ani_AttackStandBy.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.backhands02": {
+      "display_name": "BackHands02",
+      "indexed_name": "BackHands02BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/CyreneNPC/Avatar_00/Animation/Avatar_CyreneNPC_00_Adv_Ani_BackHands02BS.fbx",
+        "loop_path": "Characters/Avatar/CyreneNPC/Avatar_00/Animation/Avatar_CyreneNPC_00_Adv_Ani_BackHands02Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "BackHands02AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/CyreneNPC/Avatar_00/Animation/Avatar_CyreneNPC_00_Adv_Ani_BackHands02AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.behit": {
+      "indexed_name": "BeHit",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_BeHit.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      }
+    },
+    "girl.break01loop.sparkle": {
+      "indexed_name": "Break01Loop",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparkle/Avatar_00/Animation/Avatar_Sparkle_00_Adv_Ani_Break01Loop.fbx",
+        "loop_path": ""
+      },
+      "source_names": {
+        "en": "Sparkle",
+        "zh-CN": "花火"
+      }
+    },
+    "girl.break01loop.sparxie": {
+      "indexed_name": "Break01Loop",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Break01Loop.fbx",
+        "loop_path": ""
+      },
+      "source_names": {
+        "en": "Sparxie",
+        "zh-CN": "火花"
+      }
+    },
+    "girl.build01": {
+      "display_name": "Build01",
+      "indexed_name": "Build01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Hyacine/Avatar_00/Animation/Avatar_Hyacine_00_Adv_Ani_Build01BS.fbx",
+        "loop_path": "Characters/Avatar/Hyacine/Avatar_00/Animation/Avatar_Hyacine_00_Adv_Ani_Build01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Build01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/Hyacine/Avatar_00/Animation/Avatar_Hyacine_00_Adv_Ani_Build01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.build02": {
+      "display_name": "Build02",
+      "indexed_name": "Build02BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Build02BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Build02Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Build02AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Build02AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.bye01": {
+      "indexed_name": "Bye01",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Bye01.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      }
+    },
+    "girl.covermouth01": {
+      "display_name": "CoverMouth01",
+      "indexed_name": "CoverMouth01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_CoverMouth01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_CoverMouth01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "CoverMouth01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_CoverMouth01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.fanservice01": {
+      "display_name": "FanService01",
+      "indexed_name": "FanService01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_FanService01BS.fbx",
+        "loop_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_FanService01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "FanService01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_FanService01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.forerake01": {
+      "display_name": "Forerake01",
+      "indexed_name": "Forerake01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Forerake01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Forerake01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Forerake01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Forerake01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.holdarm01": {
+      "display_name": "HoldArm01",
+      "indexed_name": "HoldArm01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "HoldArm01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.holdarm01hand": {
+      "display_name": "HoldArm01Hand",
+      "indexed_name": "HoldArm01HandBS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01HandBS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01HandLoop.fbx"
+      },
+      "ending": {
+        "indexed_name": "HoldArm01HandAS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01HandAS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm01Loop.fbx"
+        }
+      }
+    },
+    "girl.holdarm02": {
+      "display_name": "HoldArm02",
+      "indexed_name": "HoldArm02BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "HoldArm02AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.holdarm02hand": {
+      "display_name": "HoldArm02Hand",
+      "indexed_name": "HoldArm02HandBS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02HandBS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02HandLoop.fbx"
+      },
+      "ending": {
+        "indexed_name": "HoldArm02HandAS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02HandAS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldArm02Loop.fbx"
+        }
+      }
+    },
+    "girl.holdhead01": {
+      "display_name": "HoldHead01",
+      "indexed_name": "HoldHead01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldHead01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldHead01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "HoldHead01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_HoldHead01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.idle_show_02": {
+      "indexed_name": "Idle_Show_02",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Herta/Avatar_00/Animation/Avatar_Herta_00_Adv_Ani_Idle_Show_02.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      }
+    },
+    "girl.injured01": {
+      "display_name": "Injured01",
+      "indexed_name": "Injured01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Injured01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Injured01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Injured01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Injured01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.lie01": {
+      "indexed_name": "Lie01",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparkle/Avatar_00/Animation/Avatar_Sparkle_00_Adv_Ani_Lie01.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.lie01loop": {
+      "indexed_name": "Lie01Loop",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Huohuo/Avatar_01/Animation/Avatar_Huohuo_01_Adv_Ani_Lie01Loop.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.lookatphone": {
+      "display_name": "LookAtPhone",
+      "indexed_name": "LookAtPhoneBS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_LookAtPhoneBS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_LookAtPhoneLoop.fbx"
+      },
+      "events": [
+        {
+          "kind": "sound",
+          "at": 0.0149999997,
+          "asset": "Ev_sfx_foley_c_girl_talk_bs"
+        }
+      ],
+      "ending": {
+        "indexed_name": "LookAtPhoneAS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_LookAtPhoneAS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        },
+        "events": [
+          {
+            "kind": "sound",
+            "at": 0.0033333329,
+            "asset": "Ev_sfx_foley_c_girl_talk_as"
+          }
+        ]
+      }
+    },
+    "girl.pose01": {
+      "display_name": "Pose01",
+      "indexed_name": "Pose01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Pose01BS.fbx",
+        "loop_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Pose01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Pose01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Pose01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.pushglass01": {
+      "display_name": "PushGlass01",
+      "indexed_name": "PushGlass01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Pela/Avatar_00/Animation/Avatar_Pela_00_Adv_Ani_PushGlass01BS.fbx",
+        "loop_path": "Characters/Avatar/Pela/Avatar_00/Animation/Avatar_Pela_00_Adv_Ani_PushGlass01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "PushGlass01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/Pela/Avatar_00/Animation/Avatar_Pela_00_Adv_Ani_PushGlass01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.puthand01": {
+      "display_name": "PutHand01",
+      "indexed_name": "PutHand01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_PutHand01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_PutHand01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "PutHand01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_PutHand01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.scared01": {
+      "display_name": "Scared01",
+      "indexed_name": "Scared01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Huohuo/Avatar_00/Animation/Avatar_Huohuo_00_Adv_Ani_Scared01BS.fbx",
+        "loop_path": "Characters/Avatar/Huohuo/Avatar_00/Animation/Avatar_Huohuo_00_Adv_Ani_Scared01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Scared01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/Huohuo/Avatar_00/Animation/Avatar_Huohuo_00_Adv_Ani_Scared01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.shrug01": {
+      "display_name": "Shrug01",
+      "indexed_name": "Shrug01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Shrug01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Shrug01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Shrug01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Shrug01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.sit01.cerydra": {
+      "indexed_name": "Sit01",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Cerydra/Avatar_00/Animation/Avatar_Cerydra_00_Adv_Ani_Sit01.fbx",
+        "loop_path": ""
+      },
+      "source_names": {
+        "en": "Cerydra",
+        "zh-CN": "刻律德菈"
+      }
+    },
+    "girl.sit01.cyrene": {
+      "indexed_name": "Sit01",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/CyreneNPC/Avatar_00/Animation/Avatar_CyreneNPC_00_Adv_Ani_Sit01.fbx",
+        "loop_path": ""
+      },
+      "source_names": {
+        "en": "Cyrene",
+        "zh-CN": "昔涟"
+      }
+    },
+    "girl.sittable01": {
+      "indexed_name": "SitTable01",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Qingque/Avatar_00/Animation/Avatar_Qingque_00_Adv_Ani_SitTable01.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.skill01toskill02": {
+      "indexed_name": "Skill01toSkill02",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Skill01toSkill02.fbx",
+        "loop_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Skill02ReadyLoop.fbx"
+      }
+    },
+    "girl.skill02readyloop": {
+      "indexed_name": "Skill02ReadyLoop",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Sparxie/Avatar_00/Animation/Avatar_Sparxie_00_Adv_Ani_Skill02ReadyLoop.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.skill02toskill01": {
+      "indexed_name": "Skill02toSkill01",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Cerydra/Avatar_00/Animation/Avatar_Cerydra_00_Adv_Ani_Skill02toSkill01.fbx",
+        "loop_path": "Characters/Avatar/Cerydra/Avatar_00/Animation/Avatar_Cerydra_00_Adv_Ani_AttackStandBy.fbx"
+      }
+    },
+    "girl.sleeptable01loop": {
+      "indexed_name": "SleepTable01Loop",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/CyreneNPC/Avatar_00/Animation/Avatar_CyreneNPC_00_Adv_Ani_SleepTable01Loop.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.strikechest01": {
+      "display_name": "StrikeChest01",
+      "indexed_name": "StrikeChest01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StrikeChest01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StrikeChest01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "StrikeChest01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StrikeChest01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.stun01loop": {
+      "indexed_name": "Stun01Loop",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Cerydra/Avatar_00/Animation/Avatar_Cerydra_00_Adv_Ani_Stun01Loop.fbx",
+        "loop_path": ""
+      }
+    },
+    "girl.talk01": {
+      "indexed_name": "Talk01",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Talk01.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      },
+      "events": [
+        {
+          "kind": "sound",
+          "at": 0.0149999997,
+          "asset": "Ev_sfx_foley_c_girl_talk"
+        }
+      ]
+    },
+    "girl.talk02": {
+      "indexed_name": "Talk02",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Talk02.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      },
+      "events": [
+        {
+          "kind": "sound",
+          "at": 0.0083333328,
+          "asset": "Ev_sfx_foley_c_girl_talk"
+        }
+      ]
+    },
+    "girl.think01": {
+      "display_name": "Think01",
+      "indexed_name": "Think01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Think01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.think01hand": {
+      "display_name": "Think01Hand",
+      "indexed_name": "Think01HandBS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01HandBS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01HandLoop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Think01HandAS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01HandAS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Think01Loop.fbx"
+        }
+      }
+    },
+    "girl.thumbsdown01": {
+      "display_name": "ThumbsDown01",
+      "indexed_name": "ThumbsDown01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/Silwolf/Avatar_00/Animation/Avatar_Silwolf_00_Adv_Ani_ThumbsDown01BS.fbx",
+        "loop_path": "Characters/Avatar/Silwolf/Avatar_00/Animation/Avatar_Silwolf_00_Adv_Ani_ThumbsDown01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "ThumbsDown01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/Silwolf/Avatar_00/Animation/Avatar_Silwolf_00_Adv_Ani_ThumbsDown01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.useheadphone01": {
+      "display_name": "UseHeadPhone01",
+      "indexed_name": "UseHeadPhone01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_UseHeadPhone01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_UseHeadPhone01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "UseHeadPhone01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_UseHeadPhone01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.useprop01": {
+      "indexed_name": "UseProp01",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_UseProp01.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      },
+      "events": [
+        {
+          "kind": "sound",
+          "at": 0.0149999997,
+          "asset": "Ev_sfx_common_avatar_useprop01",
+          "stop_on_clip_exit": "Avatar_Boy_Adv_Ani_UseProp01",
+          "exit_fade_ms": 500
+        },
+        {
+          "kind": "effect",
+          "at": 0.1394366026,
+          "asset": "Effects/Eff_Prefab/Eff_Common/Eff_Common_Glitch_Watch_Narrow_Girl.prefab"
+        }
+      ]
+    },
+    "girl.useprop02": {
+      "indexed_name": "UseProp02",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_UseProp02.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+      },
+      "events": [
+        {
+          "kind": "sound",
+          "at": 0.0016666671,
+          "asset": "Ev_sfx_common_avatar_useprop02",
+          "stop_on_clip_exit": "Avatar_Girl_Adv_Ani_UseProp02",
+          "exit_fade_ms": 500
+        }
+      ]
+    },
+    "girl.watchphone01": {
+      "display_name": "WatchPhone01",
+      "indexed_name": "WatchPhone01BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_WatchPhone01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_WatchPhone01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "WatchPhone01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_WatchPhone01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.worry01": {
+      "display_name": "Worry01",
+      "indexed_name": "Worry01BS",
+      "look_at": true,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Worry01BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Worry01Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Worry01AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Worry01AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    },
+    "girl.worry02": {
+      "display_name": "Worry02",
+      "indexed_name": "Worry02BS",
+      "look_at": false,
+      "expected_body": {
+        "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Worry02BS.fbx",
+        "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Worry02Loop.fbx"
+      },
+      "ending": {
+        "indexed_name": "Worry02AS",
+        "expected_body": {
+          "start_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_Worry02AS.fbx",
+          "loop_path": "Characters/Avatar/00_Common/Animation/Girl/Avatar_Girl_Adv_Ani_StandBy.fbx"
+        }
+      }
+    }
+  }
+}

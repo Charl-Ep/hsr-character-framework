@@ -1,16 +1,24 @@
 set(HKSR_CONTENT_SOURCES
+    src/serialization/SecondaryMotionCodec.cpp
 
     # src/assets
     src/assets/MaterialAssets.cpp
     src/assets/MeshAssets.cpp
     src/assets/ModelPayload.cpp
+    src/assets/CharacterPackageInputs.cpp
+    src/assets/LocatedPackageInputs.cpp
+    src/serialization/ExpressionProfileInputCodec.cpp
 
     # src/serialization
     src/serialization/AssetManifestCodec.cpp
     src/serialization/CharacterPackageCodec.cpp
+    src/serialization/LocalInteractionCodec.cpp
+    src/serialization/NpcActionPackageCodec.cpp
+    src/serialization/NpcActionPackageFiles.cpp
 )
 
 set(HKSR_RUNTIME_SOURCES
+    src/expressions/ExpressionProfileRuntime.cpp
 
     # src/appearance
     src/appearance/AppearanceInputs.cpp
@@ -54,8 +62,14 @@ set(HKSR_RUNTIME_SOURCES
     src/character/CharacterControls.cpp
     src/character/CharacterInstance.cpp
     src/character/CharacterSession.cpp
+    src/character/FollowController.cpp
+    src/character/FollowFormation.cpp
+    src/character/ModelActionHandoff.cpp
     src/character/SceneCharacters.cpp
+    src/character/SceneFollow.cpp
+    src/character/SceneLocalInteraction.cpp
     src/character/SceneIdentity.cpp
+    src/character/TaskPlaybackBindings.cpp
 
     # src/host
     src/host/FrameworkHost.cpp
@@ -73,7 +87,6 @@ set(HKSR_RUNTIME_SOURCES
     src/presentation/playback/ActionPlaybackEffects.cpp
     src/presentation/playback/ActionPlaybackVoices.cpp
     src/presentation/playback/ActionPlayback.cpp
-    src/presentation/playback/TaskPlaybackBindings.cpp
     src/presentation/playback/ActionPlaybackLayers.cpp
     src/presentation/playback/AnimationRequests.cpp
     src/presentation/playback/AnimatorLayerWeights.cpp
@@ -82,6 +95,7 @@ set(HKSR_RUNTIME_SOURCES
     src/presentation/playback/ExpressionPlayer.cpp
     src/presentation/playback/ActionPlaybackPoses.cpp
     src/presentation/playback/ActionPlaybackProgram.cpp
+    src/presentation/playback/NpcActionResolver.cpp
     src/presentation/playback/ReadyActions.cpp
     src/presentation/playback/ActionPlaybackReady.cpp
     src/presentation/playback/ActionPlaybackReaction.cpp
@@ -101,6 +115,7 @@ set(HKSR_RUNTIME_SOURCES
     src/presentation/effects/SpatialHitEffects.cpp
 
     # src/presentation/scene
+    src/presentation/scene/ContextNumbers.cpp
     src/presentation/scene/PresentationProfile.cpp
     src/presentation/scene/VisualProgramPlayer.cpp
     src/presentation/scene/VisualProgramPlayerContexts.cpp
@@ -115,7 +130,6 @@ set(HKSR_RUNTIME_SOURCES
     # src/presentation/model
     src/presentation/model/ActorModelScopes.cpp
     src/presentation/model/ActorRenderingScopes.cpp
-    src/presentation/model/ModelActionHandoff.cpp
 
     # src/presentation/audio
     src/presentation/audio/ActorBgmScopes.cpp
@@ -138,7 +152,6 @@ set(HKSR_RUNTIME_SOURCES
     src/presentation/timeline/VisualTimelines.cpp
 
     # src/tasks
-    src/tasks/ContextNumbers.cpp
     src/tasks/TaskContext.cpp
     src/tasks/TaskContextRegistry.cpp
     src/tasks/TaskEvents.cpp
@@ -151,6 +164,7 @@ set(HKSR_RUNTIME_SOURCES
     src/tasks/TaskSelection.cpp
 
     # src/serialization
+    src/serialization/ControlProtocolCodec.cpp
     src/serialization/PresentationProfileCodec.cpp
     src/serialization/VisualBgmCodec.cpp
     src/serialization/VisualLayoutCodec.cpp
@@ -161,6 +175,9 @@ set(HKSR_RUNTIME_SOURCES
     src/serialization/AnimationParameterCodec.cpp
     src/serialization/VisualModelCodec.cpp
     src/serialization/TaskControlCodec.cpp
+    src/serialization/ExpressionProfileCodec.cpp
+    src/serialization/ExternalPackageHistoryCodec.cpp
+    src/serialization/FollowFormationCodec.cpp
     src/serialization/HitEffectsCodec.cpp
     src/serialization/SceneLayoutCodec.cpp
 )
@@ -171,6 +188,8 @@ set(HKSR_UI_SOURCES
     src/ui/Localization.cpp
     src/ui/Menu.cpp
     src/ui/MenuActions.cpp
+    src/ui/MenuExpressions.cpp
+    src/ui/MenuFormations.cpp
     src/ui/MenuTaskInputs.cpp
     src/ui/MenuControls.cpp
     src/ui/MenuLayouts.cpp
@@ -199,6 +218,7 @@ set(HKSR_RUNTIME_TEST_SOURCES
     tests/assets/MaterialObjectTests.cpp
     tests/assets/MeshObjectTests.cpp
     tests/assets/ModelAssetTests.cpp
+    tests/appearance/SegmentContactTests.cpp
     tests/assets/ModelTargetTests.cpp
     tests/assets/ReferenceArrayTests.cpp
     tests/assets/TextureObjectTests.cpp

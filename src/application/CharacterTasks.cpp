@@ -1,5 +1,6 @@
 #include <hksr/framework/application/CharacterTasks.hpp>
 #include <hksr/framework/tasks/TaskCatalog.hpp>
+#include <hksr/framework/presentation/playback/NpcActionResolver.hpp>
 #include "ReactionDisplayComparison.hpp"
 #include <algorithm>
 #include <set>
@@ -28,7 +29,8 @@ bool CanConfigureTask(const CharacterTaskEntry& entry) {
                            [&](const auto& input) { return input.name == reason.source; });
     });
 }
-std::vector<CharacterTaskEntry> CharacterTasks(const ApplicationSnapshot& snapshot, std::uint64_t id) {
+std::vector<CharacterTaskEntry> CharacterTasks(const ApplicationSnapshot& snapshot, std::uint64_t id,
+                                               std::string_view language) {
     const SceneCharacterStatus* actor = nullptr;
     for (const auto& row : snapshot.characters)
         if (row.id == id) {
@@ -59,12 +61,64 @@ std::vector<CharacterTaskEntry> CharacterTasks(const ApplicationSnapshot& snapsh
             entry.query.reasons.push_back({TaskReasonKind::Unresolved, "catalog", "action data is still being read"});
         }
     };
-    if (const auto found = snapshot.npc_actions.find(id);
-        found != snapshot.npc_actions.end() && found->second->creation == actor->creations)
-        for (const auto& motion : found->second->source.motions)
+    const bool independent_clips = actor->package.UsesIndependentClips();
+    const auto observed = snapshot.npc_actions.find(id);
+    const auto* source = !independent_clips && observed != snapshot.npc_actions.end() &&
+                                 observed->second->creation == actor->creations
+                             ? &observed->second->source
+                             : nullptr;
+    if (source)
+        for (const auto& motion : source->motions)
             add(CharacterTaskKind::Npc, ActionDomain::Exploration,
                 motion.name.available ? motion.name.value : motion.indexed_name,
                 SelectCharacterAction{id, {ActionDomain::Exploration, NpcMotion{motion.id}}});
+    if (actor->npc_action_library) {
+        const auto implicit_package = actor->package.ImplicitArchetypeActionPackage();
+        for (const auto& [package_id, package] : actor->npc_action_library->packages) {
+            bool relevant =
+                (!actor->local_actions_id.empty() && package_id == actor->local_actions_id) ||
+                (implicit_package && package_id == *implicit_package) ||
+                std::find(actor->package.action_packages.begin(), actor->package.action_packages.end(),
+                          package_id) != actor->package.action_packages.end();
+            if (!relevant && source)
+                for (const auto& [key, definition] : package->actions) {
+                    (void)key;
+                    if (!definition.character_package.empty() && definition.character_package != actor->package.id)
+                        continue;
+                    try { (void)ResolveNpcAction(definition, *source); relevant = true; break; }
+                    catch (const std::exception&) {}
+                }
+            if (!relevant)
+                continue;
+            for (const auto& [key, definition] : package->actions) {
+                if (!definition.character_package.empty() && definition.character_package != actor->package.id)
+                    continue;
+                NpcMotion request;
+                request.package = NpcPackageSelection{package_id, key};
+                auto label = definition.display_name;
+                if (!definition.source_names.empty()) {
+                    const auto name = definition.source_names.find(language);
+                    label += " (" + (name == definition.source_names.end() ? definition.source_names.at("en")
+                                                                        : name->second) + ")";
+                }
+                auto& entry = add(CharacterTaskKind::Npc, ActionDomain::Exploration, std::move(label),
+                                  SelectCharacterAction{id, {ActionDomain::Exploration, std::move(request)}});
+                entry.sources.push_back({package_id, key});
+                if (independent_clips)
+                    continue;
+                try {
+                    if (!source)
+                        throw std::runtime_error("NPC package source directory has not been read for this creation");
+                    (void)ResolveNpcAction(definition, *source);
+                    if (definition.ending)
+                        (void)ResolveNpcAction(*definition.ending, *source);
+                } catch (const std::exception& error) {
+                    entry.query.availability = TaskAvailability::Unavailable;
+                    entry.query.reasons.push_back({TaskReasonKind::Unresolved, package_id, error.what()});
+                }
+            }
+        }
+    }
     const bool scripted_idle =
         actor->tasks && actor->tasks->domain == ActionDomain::Battle &&
         std::any_of(actor->tasks->definitions.begin(), actor->tasks->definitions.end(), [](const auto& row) {

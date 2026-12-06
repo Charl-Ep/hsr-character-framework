@@ -1,7 +1,143 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
+#include <hksr/framework/character/LocomotionActionFilter.hpp>
+#include <algorithm>
 #include <sstream>
+#include <stdexcept>
 
 namespace hksr::framework {
+namespace {
+constexpr float kClipBlendInSeconds = 0.20f;
+constexpr float kClipFadeOutSeconds = 0.25f;
+} // namespace
+void ActionPlayback::PlayClipAction(const NpcMotion& npc, void* animator) {
+    if (!npc.package || !npc.definition || npc.definition->id != npc.package->package_id)
+        throw std::runtime_error("independent character requires a public action package selection");
+    const auto found = npc.definition->actions.find(npc.package->action_key);
+    if (found == npc.definition->actions.end())
+        throw std::runtime_error("public action package key unavailable: " + npc.package->action_key);
+    auto transition = npc.definition->default_transition;
+    if (const auto package = clip_transitions_.find(npc.package->package_id); package != clip_transitions_.end())
+        if (const auto action = package->second.find(npc.package->action_key); action != package->second.end())
+            transition = action->second;
+    const auto& action = found->second;
+    const bool ending = action.ending && clip_cues_ && clip_cues_->selection == *npc.package && !clip_cues_->ending;
+    const auto& phase = ending ? *action.ending : static_cast<const NpcActionPhase&>(action);
+    ClipCuePlayback next{npc.definition, *npc.package, &phase, std::vector<bool>(phase.cues.size()),
+                         ++clip_serial_, transition, {}};
+    next.ending = ending;
+    if (clip_driver_.play)
+        clip_driver_.play(animator, phase.start_path, phase.loop_path, true, std::nullopt, kClipBlendInSeconds);
+    else
+        engine_->PlayClips(animator, phase.start_path, phase.loop_path, true, std::nullopt, kClipBlendInSeconds);
+    RetireClipCues(false);
+    clip_cues_ = std::move(next);
+}
+
+api::ClipPlaybackSample ActionPlayback::ApplyClipTransition(api::ClipPlaybackSample sample) {
+    if (!clip_cues_ || !sample.has_successor || !sample.start_active)
+        return sample;
+    auto& playback = *clip_cues_;
+    const auto transition = playback.transition;
+    if (sample.start_time < transition.exit_time)
+        return sample;
+    if (!playback.blend_began)
+        playback.blend_began = sample.start_time;
+    const auto duration = transition.blend_duration;
+    const float weight = duration > 0 ? static_cast<float>(std::clamp(
+        (sample.start_time - *playback.blend_began) / duration, 0.0, 1.0)) : 1.f;
+    return clip_driver_.blend ? clip_driver_.blend(weight, weight == 1.f)
+                              : engine_->BlendClips(weight, weight == 1.f);
+}
+
+void ActionPlayback::TickClipCues(const api::ClipPlaybackSample& sample, api::ManagedObjects& objects) {
+    if (!clip_cues_)
+        return;
+    auto& playback = *clip_cues_;
+    const auto& action = *playback.phase;
+    for (std::size_t i = 0; i < action.cues.size(); ++i) {
+        if (Ended() || status_.closing || pending_)
+            return;
+        const auto& cue = action.cues[i];
+        const auto progress = cue.successor ? sample.loop_time : sample.start_time;
+        if (playback.fired[i] || (cue.successor && !sample.loop_active) || progress < cue.normalized_time)
+            continue;
+        playback.fired[i] = true;
+        try {
+            if (cue.kind == NpcCueKind::Sound) {
+                auto sound = clip_sound_ ? clip_sound_(cue.asset) : nullptr;
+                if (!sound)
+                    throw std::runtime_error("public action sound unavailable: " + cue.asset);
+                const auto& path = cue.successor ? action.loop_path : action.start_path;
+                const bool on_exit = std::filesystem::u8path(path).stem().u8string() == cue.stop_on_clip_exit;
+                clip_sounds_.push_back({std::move(sound), playback.serial, cue.successor,
+                                        on_exit ? cue.exit_fade_ms : -1});
+            } else {
+                if (!effect_services_)
+                    throw std::runtime_error("public action effect services unavailable");
+                auto* path = resources_.Text(cue.asset, objects);
+                if (Ended() || status_.closing || pending_)
+                    return;
+                const auto serial = ++effect_serial_;
+                auto request = effect_services_->CreateRequest("public action effect " + cue.asset);
+                effects_.push_back({serial, cue.asset, std::move(request), 0, true});
+                effects_.back().request->StartEntity(owner_.entity, owner_.entity, path, {},
+                                                    {api::EffectPathMode::Resolved, false});
+            }
+        } catch (const std::exception& e) {
+            if (cue.kind == NpcCueKind::Sound)
+                status_.voice_error = e.what();
+            else
+                status_.effect_note = e.what();
+        }
+    }
+    if (!sample.start_active && !playback.start_exited) {
+        playback.start_exited = true;
+        for (auto& request : clip_sounds_)
+            if (request.serial == playback.serial && !request.successor && request.fade_ms >= 0)
+                request.sound->Cancel(request.fade_ms);
+        // One-shot independent clip transitioned into StandBy: hand control back to the
+        // native exploration carrier and report settled successor.
+        if (!action.loop_path.empty() && IsStandByName(action.loop_path) && status_.last && !status_.successor) {
+            if (clip_driver_.stop)
+                clip_driver_.stop(kClipFadeOutSeconds);
+            else
+                engine_->StopClips(kClipFadeOutSeconds);
+            active_clip_path_.clear();
+            active_clip_normalized_time_.reset();
+            status_.successor = AutomaticSuccessor{status_.last->serial, 0, "StandBy", false, true, true};
+            status_.completion_note = "independent clip returned to default state";
+            RetireClipCues(false);
+            return;
+        }
+    }
+}
+
+void ActionPlayback::RetireClipCues(bool model_ended) {
+    for (auto& request : clip_sounds_)
+        if (model_ended)
+            request.sound->Cancel();
+        else if (clip_cues_ && request.serial == clip_cues_->serial && request.fade_ms >= 0)
+            request.sound->Cancel(request.fade_ms);
+    if (model_ended)
+        for (auto& entry : effects_)
+            if (entry.from_clip)
+                entry.request->Cancel();
+    clip_cues_.reset();
+}
+
+void ActionPlayback::ServiceClipSounds(const api::WorldFrame& frame) {
+    const bool current = OwnFrame(frame) && !Ended() && !status_.closing;
+    for (auto i = clip_sounds_.begin(); i != clip_sounds_.end();) {
+        i->sound->Service(current);
+        if (!i->sound->Status().error.empty())
+            status_.voice_error = i->sound->Status().error;
+        if (i->sound->Status().closed)
+            i = clip_sounds_.erase(i);
+        else
+            ++i;
+    }
+}
+
 void ActionPlayback::CancelReadyEffect() {
     if (ready_effect_)
         ready_effect_->Cancel();
@@ -58,6 +194,7 @@ void ActionPlayback::ServiceEffects(const api::WorldFrame& frame) {
 }
 void ActionPlayback::CollectEffects(const api::WorldFrame& frame) {
     ServiceVoices(frame);
+    ServiceClipSounds(frame);
     ServiceHitEffects(frame);
     if (Ended() || status_.closing)
         hit_inbox_->Close();
@@ -80,6 +217,8 @@ void ActionPlayback::CollectEffects(const api::WorldFrame& frame) {
         CancelReadyEffect();
     std::ostringstream note;
     for (auto it = effects_.begin(); it != effects_.end();) {
+        if (it->from_clip && (Ended() || status_.closing))
+            it->request->Cancel();
         it->request->Service();
         const auto& value = it->request->Status();
         note << " request=" << it->serial << " path=" << it->path << " id=" << value.reference.id

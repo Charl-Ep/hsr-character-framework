@@ -122,6 +122,17 @@ void TestLocalization() {
     Check(WriteCameraPresentations(file, true) && ReadCameraPresentations(file));
     Check(WriteCameraPresentations(file, false) && !ReadCameraPresentations(file));
     Check(!ReadCameraPresentations(folder / L"missing-presentation-preferences.cfg"));
+    {
+        hksr::framework::FollowPolicy saved;
+        saved.allow_teleport = false;
+        saved.no_teleport_in_camera = false;
+        saved.keep_across_scene_teleport = false;
+        saved.auto_snap_off_navmesh = false;
+        saved.avoid_target = true;
+        Check(WriteFollowPolicy(file, saved));
+        Check(ReadFollowPolicy(file) == saved);
+        Check(ReadFollowPolicy(folder / L"missing-follow-preferences.cfg") == hksr::framework::FollowPolicy{});
+    }
     wchar_t value[16]{};
     GetPrivateProfileStringW(L"unrelated", L"preserve", L"", value, 16, file.c_str());
     Check(std::wstring(value) == L"yes");

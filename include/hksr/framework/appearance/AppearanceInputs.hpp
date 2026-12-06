@@ -20,7 +20,7 @@ struct WeaponDefaultsResult {
 // or change shared config. Same source path is loaded once per preparation.
 class AppearanceInputs {
   public:
-    explicit AppearanceInputs(const api::ModelServices& services) : roots_(services.CreateRoots()) {}
+    explicit AppearanceInputs(const api::UnityObjectResources& objects) : roots_(objects.CreateRoots()) {}
     void Prepare(api::ManagedObjects& objects, const api::AdventureConfig& config, const Appearance& source);
     // Invoke only after official adoption installed this model's attach mapping.
     WeaponDefaultsResult ApplyWeaponDefaults(const api::ArtAdmission& admission,

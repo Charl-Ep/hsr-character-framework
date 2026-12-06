@@ -79,7 +79,7 @@ void TestAppearanceInputs() {
     framework::Appearance description;
     description.character_config = description.weapon_config = "good";
     {
-        framework::AppearanceInputs input(*TestModelServices(refs));
+        framework::AppearanceInputs input(*TestAppearanceProviders(refs).objects);
         input.Prepare(objects, source, description);
         Check(loads == 1 && input.Character().data.event_paths.object == &events && input.Weapons().ready);
         Check(input.ApplyWeaponDefaults(admission, component).apply.returned && hidden == 1);
@@ -87,7 +87,7 @@ void TestAppearanceInputs() {
     }
     {
         description.character_config = "bad";
-        framework::AppearanceInputs input(*TestModelServices(refs));
+        framework::AppearanceInputs input(*TestAppearanceProviders(refs).objects);
         input.Prepare(objects, source, description);
         Check(!input.Character().ready && input.Weapons().ready && loads == 3);
         Check(input.ApplyWeaponDefaults(admission, component).apply.returned && input.Close().complete &&
@@ -99,7 +99,7 @@ void TestAppearanceInputs() {
         Check(ambiguous.has_hidden_weapons && !ambiguous.has_event_paths && ambiguous.binding_errors.size() == 1);
         config.hide = nullptr;
         description.character_config = "good";
-        framework::AppearanceInputs input(*TestModelServices(refs));
+        framework::AppearanceInputs input(*TestAppearanceProviders(refs).objects);
         input.Prepare(objects, api::AdventureConfig(ambiguous), description);
         Check(input.Weapons().ready && input.ApplyWeaponDefaults(admission, component).no_values &&
               !input.Character().data.event_paths.call.returned);

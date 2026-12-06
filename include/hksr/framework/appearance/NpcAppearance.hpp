@@ -11,6 +11,8 @@ struct AppearanceServices {
     const api::VisualObjects& visuals;
     const api::AdventureConfig& config;
     const api::ComponentConfig& components;
+    api::LocalAssetBundle::Factory local_bundles = {};
+    api::LookSupport::Factory look_support = {};
 };
 struct NpcAppearanceStatus {
     api::ObjectResult component;
@@ -27,10 +29,11 @@ struct NpcAppearanceStatus {
 // new NPC epoch is a new attempt. No destructor calls into the engine.
 class NpcAppearance {
   public:
-    NpcAppearance(api::EntityCreationSession& npc, api::GameWorld* world, Appearance source,
+    NpcAppearance(api::EntityCreationSession &npc, api::GameWorld *world, Appearance source,
                   std::shared_ptr<const ModelAssetInput> payload, VisualRoot root, std::string look_source,
-                  std::shared_ptr<const api::ModelServices> services);
-    void Service(const api::WorldFrame& frame, AppearanceServices services);
+                  AppearanceProviders services,
+                  ExpressionProfileRuntime *expression = nullptr);
+    void Service(const api::WorldFrame &frame, AppearanceServices services);
     void SetEnabled(bool value) noexcept {
         status_.enabled = value;
     }
@@ -58,8 +61,9 @@ class NpcAppearance {
     Appearance source_;
     std::shared_ptr<const ModelAssetInput> payload_;
     VisualRoot root_;
+    ExpressionProfileRuntime *expression_ = nullptr;
     std::string look_source_;
-    std::shared_ptr<const api::ModelServices> services_;
+    AppearanceProviders services_;
     const api::EntityAccess& entities_;
     const api::ModelAccess& models_;
     const api::ArtAdmission& admission_;

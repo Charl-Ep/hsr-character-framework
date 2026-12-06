@@ -1,5 +1,6 @@
 #pragma once
 #include <hksr/framework/assets/ModelTargets.hpp>
+#include <hksr/framework/appearance/AppearanceProviders.hpp>
 #include <hksr/model/ModelRelease.hpp>
 
 namespace hksr::framework {
@@ -8,6 +9,7 @@ struct ModelEpochStatus {
     ModelTargetReceipt discovery;
     ModelAssetReceipt preparation;
     BindingResult publication, restoration, cleanup;
+    api::MaterialDrainResult material_consumers;
     std::vector<std::string> errors;
     bool started = false, published = false, release_seen = false, detached = false, closed = false;
 };
@@ -18,7 +20,7 @@ struct ModelEpochStatus {
 // and any in-flight model release delivery. Destructor performs no engine work.
 class ModelEpoch {
   public:
-    explicit ModelEpoch(std::shared_ptr<const api::ModelServices> services);
+    explicit ModelEpoch(const AppearanceProviders&);
     ModelEpoch(const ModelEpoch&) = delete;
     ModelEpoch& operator=(const ModelEpoch&) = delete;
     void PrepareAndApply(api::CharacterModelComponent* model, void* instance_art, void* source_art,
@@ -34,12 +36,13 @@ class ModelEpoch {
   private:
     static void Before(const api::ModelReleaseEvent& event, void* self);
     static void Failure(const api::ModelReleaseEvent& event, const char* error, void* self) noexcept;
-    std::shared_ptr<const api::ModelServices> services_;
     std::unique_ptr<api::ManagedRoots> roots_;
     api::ManagedRootId model_root_ = 0;
-    const api::RendererAccess& renderers_;
+    api::RendererAccess renderers_;
     ModelTargets targets_;
     ModelAssets assets_;
+    std::unique_ptr<api::MaterialConsumerDrain> material_consumers_;
+    bool publication_attempted_ = false, capture_attempted_ = false;
     ModelEpochStatus status_;
 };
 }

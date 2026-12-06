@@ -165,7 +165,8 @@ struct Fixture {
         catalog = std::make_shared<const TaskCatalog>(std::move(parsed));
         VisualProgramServices visual;
         visual.character = character;
-        visual.task_contexts = std::move(registry);
+        visual.participant_watcher = registry;
+    visual.task_contexts = std::move(registry);
         visual.bind_participants = [&](const VisualContextBinding& binding) {
             if (!participant_ready)
                 throw std::runtime_error("participant still preparing");

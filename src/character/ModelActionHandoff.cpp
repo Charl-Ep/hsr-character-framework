@@ -1,5 +1,5 @@
-#include <hksr/framework/presentation/model/ModelActionHandoff.hpp>
-#include <hksr/framework/presentation/playback/TaskPlaybackBindings.hpp>
+#include <hksr/framework/character/ModelActionHandoff.hpp>
+#include <hksr/framework/character/TaskPlaybackBindings.hpp>
 #include <stdexcept>
 
 namespace hksr::framework {
@@ -17,16 +17,28 @@ std::shared_ptr<HitInbox> ModelActionHandoff::IncomingHits() const {
 ModelActionHandoff::ModelActionHandoff(CharacterInstance& character, api::EntityToken owner, api::GameWorld* world,
                                        std::unique_ptr<api::ModelProfileRequest> request, HandoffServices services,
                                        DomainControllers controllers, std::string initial_state,
-                                       std::uint32_t voice_avatar, std::string voice_source)
+                                       std::uint32_t voice_avatar, std::string voice_source,
+                                       std::optional<ActionDomain> fixed_domain)
     : character_(character), owner_(owner), world_(world),
       transition_(services.transition(owner, world, std::move(request))), controllers_(std::move(controllers)),
       actions_(owner, world, services.animations(owner), services.effects, services.text),
-      sound_(std::move(services.sound)), prepare_model_change_(std::move(services.prepare_model_change)),
-      initial_state_name_(std::move(initial_state)) {
+      sound_(std::move(services.sound)),
+      prepare_model_change_(std::move(services.prepare_model_change)),
+      initial_state_name_(std::move(initial_state)), fixed_domain_(fixed_domain) {
     if (character.Creation().factory.entity != owner.entity)
         throw std::invalid_argument("handoff requires its character owner");
     actions_.ConfigureVoices(voice_avatar, std::move(voice_source), std::move(services.voice),
                              std::move(services.ready_voice));
+    actions_.ConfigureClipDriver(std::move(services.clip_driver));
+}
+void ModelActionHandoff::ConfigureClipCues(NpcActionTransitions transitions) {
+    actions_.ConfigureClipCues(
+        std::move(transitions),
+        [this](const std::string& event) { return sound_ ? sound_(owner_, world_, event) : nullptr; });
+}
+bool ModelActionHandoff::ModelAvailable(ActionDomain domain) const {
+    return fixed_domain_ ? domain == *fixed_domain_
+                         : domain == ActionDomain::Exploration || transition_->RequestStatus();
 }
 std::uint64_t ModelActionHandoff::Queue(ActionDomain domain, ActionRequest action) {
     if (removing_ || status_.closed)
@@ -34,8 +46,8 @@ std::uint64_t ModelActionHandoff::Queue(ActionDomain domain, ActionRequest actio
     if ((std::holds_alternative<ProgramAction>(action) || std::holds_alternative<BattleIdle>(action)) &&
         domain != ActionDomain::Battle)
         throw std::invalid_argument("visual program requires its battle model domain");
-    if (domain == ActionDomain::Battle && !transition_->RequestStatus())
-        throw std::logic_error("alternate source unavailable; exploration remains usable");
+    if (!ModelAvailable(domain))
+        throw std::logic_error("requested model domain unavailable");
     if (restoring_tasks_) {
         restoring_tasks_ = false;
         task_restore_.reset();
@@ -178,8 +190,8 @@ TaskControlResult ModelActionHandoff::ControlTask(TaskControlInput input) {
         const auto selected = checked.selection->resolved;
         const auto& definition = task_catalog_->Resolve(selected).definition;
         const bool presentation = definition.mode == TaskExecutionMode::Replace;
-        if (presentation && task_catalog_->domain == ActionDomain::Battle && !transition_->RequestStatus())
-            throw std::logic_error("alternate source unavailable; exploration remains usable");
+        if (presentation && !ModelAvailable(task_catalog_->domain))
+            throw std::logic_error("requested model domain unavailable");
         result.selection = tasks_->Select(std::move(*input.selection));
         if (presentation && result.selection->intent) {
             restoring_tasks_ = false;
@@ -213,7 +225,7 @@ void ModelActionHandoff::RestoreTasks(std::optional<TaskSelection> selection) {
         throw std::logic_error("saved task catalog is unavailable");
     if (selection)
         task_catalog_->Resolve(selection->task);
-    if (task_catalog_->domain == ActionDomain::Battle && !transition_->RequestStatus())
+    if (!ModelAvailable(task_catalog_->domain))
         throw std::logic_error("saved task model source is unavailable");
     task_restore_ = std::move(selection);
     restoring_tasks_ = true;
@@ -242,7 +254,7 @@ TaskControlResult ModelActionHandoff::QueryTasks(const std::optional<TaskSelecti
             value.query.reasons.push_back({TaskReasonKind::Condition, "restore", "saved visual state is restoring"});
         }
         if (removing_ || Ended() || status_.closed ||
-            (presentation && task_catalog_->domain == ActionDomain::Battle && !transition_->RequestStatus()) ||
+            (presentation && !ModelAvailable(task_catalog_->domain)) ||
             (!presentation && !definition.entry.empty() &&
              (status_.phase != HandoffPhase::Ready || status_.ready_domain != task_catalog_->domain))) {
             value.query.availability = TaskAvailability::Unavailable;
@@ -421,12 +433,14 @@ void ModelActionHandoff::Service(const api::WorldFrame& frame, AppearanceService
             } else {
                 api::ModelTransitionPlan plan;
                 actions_.CancelHitEffects();
-                plan.destination = active_->domain == ActionDomain::Exploration ? api::ModelDestination::Baseline
-                                                                                : api::ModelDestination::Alternate;
+                plan.destination = fixed_domain_ || active_->domain == ActionDomain::Exploration
+                                       ? api::ModelDestination::Baseline : api::ModelDestination::Alternate;
+                plan.ignore_inherited_weapon_hiding = plan.destination == api::ModelDestination::Alternate;
                 plan.controller =
                     active_->domain == ActionDomain::Exploration ? controllers_.exploration : controllers_.alternate;
                 // Initial exploration already exists; do not reload it.
-                plan.reload = !(status_.phase == HandoffPhase::Ready && status_.ready_domain == active_->domain);
+                plan.reload = !fixed_domain_ &&
+                              !(status_.phase == HandoffPhase::Ready && status_.ready_domain == active_->domain);
                 plan.require_animator = active_->domain == ActionDomain::Battle || !character_.AppearanceConsumer();
                 plan.initialize = active_->domain == ActionDomain::Battle && !initial_state_name_.empty();
                 initial_requested_ = false;

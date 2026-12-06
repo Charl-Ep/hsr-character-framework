@@ -84,4 +84,14 @@ std::shared_ptr<const TaskEventReceipt> TaskContextRegistry::Dispatch(TaskEventK
                          }};
     return receiver->Dispatch(input);
 }
+std::function<bool()> TaskContextRegistry::BindParticipants(const VisualContextBinding& binding) const {
+    const auto receiver = Find(binding.receiver);
+    const auto caster = Find(binding.caster);
+    const auto receiver_epoch = receiver ? receiver->Epoch() : 0;
+    const auto caster_epoch = caster ? caster->Epoch() : 0;
+    return [receiver, caster, receiver_epoch, caster_epoch] {
+        return (!receiver || (receiver->Active() && receiver->Epoch() == receiver_epoch)) &&
+               (!caster || (caster->Active() && caster->Epoch() == caster_epoch));
+    };
+}
 }

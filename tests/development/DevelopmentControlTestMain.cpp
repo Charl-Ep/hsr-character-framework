@@ -4,6 +4,7 @@
 #include <hksr/framework/tasks/TaskCatalog.hpp>
 void TestDevelopmentControl();
 void TestVisualProgramInputs();
+void TestExternalPackageControl();
 int main(int argc, char** argv) {
     try {
         if (argc > 1) {
@@ -22,6 +23,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         TestDevelopmentControl();
+        TestExternalPackageControl();
         TestVisualProgramInputs();
         return 0;
     } catch (const std::exception& error) {

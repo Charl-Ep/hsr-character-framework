@@ -3,6 +3,7 @@
 
 namespace hksr::framework {
 namespace {
+constexpr const char* kCasterAlias = "Caster";
 // Only matching ordered configuration arrays can contribute a preview exit.
 bool SameSequence(const std::vector<api::ConfigStep>& a, const std::vector<api::ConfigStep>& b) {
     if (a.empty() || a.size() != b.size() || a.back().selection != api::ConfigSelection::Index ||
@@ -18,8 +19,9 @@ bool SameSequence(const std::vector<api::ConfigStep>& a, const std::vector<api::
     return true;
 }
 bool LiteralSelfRemoval(const api::EffectRemovalInput& r) {
-    return r.enabled.available && r.enabled.value && r.target_alias.available && r.target_alias.value == "Caster" &&
-           r.effect_path.available && !r.effect_path.value.empty() && r.path_key.available && r.path_key.value.empty();
+    return r.enabled.available && r.enabled.value && r.target_alias.available &&
+           r.target_alias.value == kCasterAlias && r.effect_path.available && !r.effect_path.value.empty() &&
+           r.path_key.available && r.path_key.value.empty();
 }
 }
 // Preview EXIT policy, not a reconstruction of the ability scheduler/timing.
@@ -37,9 +39,7 @@ std::vector<ActionRetirement> LinkActionRetirements(const api::AbilitySources& s
         // Only the serial containers qualified by current configuration and
         // task execution evidence. Array order alone does not make a parallel
         // task container sequential. Unlinked sources remain in AbilitySources.
-        const bool serial = (sequence.declaring_type == "RPG.GameCore.PredicateTaskList" &&
-                             (sequence.field == "SuccessTaskList" || sequence.field == "FailedTaskList"));
-        if (!serial)
+        if (!sequence.is_serial_branch)
             continue;
         const api::AnimationTaskSource* previous = nullptr;
         for (const auto& animation : source.animations) {
@@ -53,14 +53,14 @@ std::vector<ActionRetirement> LinkActionRetirements(const api::AbilitySources& s
         // never permission to attach its cleanup to an earlier state.
         if (!previous || !previous->enabled.available || !previous->enabled.value || !previous->state.available ||
             previous->state.value.empty() || !previous->target_alias.available ||
-            previous->target_alias.value != "Caster")
+            previous->target_alias.value != kCasterAlias)
             continue;
         const auto matching_wait = std::find_if(source.waits.begin(), source.waits.end(), [&](const auto& wait) {
             return wait.ability == removal.ability && SameSequence(wait.path, removal.path) &&
                    wait.path.back().index > previous->path.back().index &&
                    wait.path.back().index < removal.path.back().index && wait.enabled.available && wait.enabled.value &&
                    wait.state.available && wait.state.value == previous->state.value && wait.target_alias.available &&
-                   wait.target_alias.value == "Caster";
+                   wait.target_alias.value == kCasterAlias;
         });
         if (matching_wait != source.waits.end())
             result.push_back({previous->state.value, removal});

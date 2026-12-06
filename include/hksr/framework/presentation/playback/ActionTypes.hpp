@@ -6,11 +6,22 @@
 #include <variant>
 #include <optional>
 #include <map>
+#include <memory>
 
 namespace hksr::framework {
 enum class ActionDomain { Exploration, Battle };
+struct NpcActionPackage;
+struct NpcPackageSelection {
+    std::string package_id, action_key;
+    bool operator==(const NpcPackageSelection& other) const {
+        return package_id == other.package_id && action_key == other.action_key;
+    }
+};
 struct NpcMotion {
     unsigned id = 0;
+    std::optional<NpcPackageSelection> package;
+    // Runtime-only execution input. Never encoded/saved as the selection identity.
+    std::shared_ptr<const NpcActionPackage> definition;
 };
 struct BattleIdle {}; // resolve against the live phase after model/context restoration
 struct AnimatorState {
@@ -18,6 +29,7 @@ struct AnimatorState {
     int layer = 0;
     float normalized_time = 0;
     bool resolve_layer = false;
+    float transition_duration = 0;
 };
 // Official ordinary FreeStyle path forwards normalized transition duration
 // and normalized start offset to MockAnimator.CrossFade (4.6 static chain).
@@ -51,6 +63,8 @@ struct VisualState {
         death_defaults; // prepared pure-value fallback, independent of incoming-hit services
 };
 std::optional<VisualState> ResolveVisualState(const api::VisualConfigSources&, std::int32_t flag, bool recover = false);
+void ApplyDeathOccurrence(VisualState&, DeathOccurrence, const api::VisualReactionInput& defaults,
+                          const api::VisualReactionInput* phase = nullptr);
 using ActionRequest =
     std::variant<NpcMotion, AnimatorState, FreeStyleState, VisualState, ReadyState, ProgramAction, BattleIdle>;
 struct PlacedAction {
@@ -78,6 +92,8 @@ struct ActionReceipt {
     std::string detail;
     bool task_owned = false;
     std::optional<AcceptedPlaybackEffect> accepted_effect;
+    std::optional<unsigned> resolved_npc_motion;
+    bool npc_ending = false;
 };
 struct AutomaticSuccessor {
     std::uint64_t predecessor = 0, serial = 0;

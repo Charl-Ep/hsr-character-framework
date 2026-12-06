@@ -126,8 +126,8 @@ void FrameworkHost::Publish(const std::optional<SceneAddress>& scene) {
                  << " placement_error=" << status.controls->placement_error
                  << " gaze=" << GazePhaseName(status.controls->gaze_phase)
                  << " gaze_error=" << status.controls->gaze_error;
-        if (!status.look_support.empty())
-            line << " look_support=" << status.look_support;
+        if (!status.look_support.Empty())
+            line << " look_support=" << FormatLookSupportCode(status.look_support);
         if (status.outfit && status.outfit->applicable) {
             line << " outfit_avatar=" << status.outfit->avatar << " outfit_gender=" << status.outfit->gender
                  << " outfit_base=" << status.outfit->base_type << " outfit_applied=" << status.outfit->applied
@@ -149,8 +149,13 @@ void FrameworkHost::Publish(const std::optional<SceneAddress>& scene) {
             std::visit(
                 [&](const auto& request) {
                     using T = std::decay_t<decltype(request)>;
-                    if constexpr (std::is_same_v<T, NpcMotion>)
+                    if constexpr (std::is_same_v<T, NpcMotion>) {
                         line << " motion_id=" << request.id;
+                        if (request.package)
+                            line << " npc_package=" << request.package->package_id << " npc_key=" << request.package->action_key;
+                        if (r.resolved_npc_motion)
+                            line << " resolved_motion_id=" << *r.resolved_npc_motion;
+                    }
                     else if constexpr (std::is_same_v<T, VisualState>)
                         line << " visual_source=" << request.source << " flag=" << request.value.flag.value
                              << " recovery=" << request.recover;

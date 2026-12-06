@@ -46,22 +46,25 @@ void Draw(IDXGISwapChain* chain, UINT flags, bool partial) noexcept {
         if (partial) {
             if (!s.reported_partial) {
                 s.reported_partial = true;
-                s.report("UI skipped partial/scroll Present1: damage-region composition is not implemented");
+                if (s.report)
+                    s.report("UI skipped partial/scroll Present1: damage-region composition is not implemented");
             }
             return; // don't falsely advertise an undrawn full frame to DXGI
         }
         if (!s.reported_frame) {
             s.reported_frame = true;
-            s.report("first independent DXGI frame observed");
+            if (s.report)
+                s.report("first independent DXGI frame observed");
         }
         s.draw(chain);
     } catch (...) {
         if (!s.reported_exception) {
             s.reported_exception = true;
-            try {
-                s.report("UI callback threw; original DXGI presentation preserved");
-            } catch (...) {
-            }
+            if (s.report)
+                try {
+                    s.report("UI callback threw; original DXGI presentation preserved");
+                } catch (...) {
+                }
         }
     }
 }

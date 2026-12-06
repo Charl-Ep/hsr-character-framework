@@ -1,12 +1,60 @@
 #include "Menu.hpp"
 #include "MenuLabels.hpp"
 #include "Widgets.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <thread>
-#include <cmath>
+#include <hksr/framework/assets/LocatedPackageInputs.hpp>
 
 namespace hksr::framework::ui {
+namespace {
+std::string CleanPackagePathInput(std::string_view raw) {
+    std::size_t begin = 0, end = raw.size();
+    while (begin < end && (raw[begin] == ' ' || raw[begin] == '\t' || raw[begin] == '\r' || raw[begin] == '\n'))
+        ++begin;
+    while (end > begin && (raw[end - 1] == ' ' || raw[end - 1] == '\t' || raw[end - 1] == '\r' || raw[end - 1] == '\n'))
+        --end;
+    if (end - begin >= 2 && raw[begin] == '"' && raw[end - 1] == '"') {
+        ++begin;
+        --end;
+    }
+    return std::string(raw.substr(begin, end - begin));
+}
+} // namespace
+
+void Menu::StartPackageRead(const std::string& raw_path) {
+    if (package_job_)
+        return;
+    const std::string path = CleanPackagePathInput(raw_path);
+    const std::size_t copy_len = std::min(path.size(), sizeof(package_file_) - 1);
+    std::memcpy(package_file_, path.data(), copy_len);
+    package_file_[copy_len] = '\0';
+    message_.clear();
+    auto job = std::make_shared<PackageJob>();
+    package_job_ = job;
+    std::thread([job, path, log = asset_read_log_] {
+        try {
+            auto loaded = ReadLocatedPackage(std::filesystem::u8path(path), {}, log);
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->package = std::move(loaded.package);
+            job->payload = std::move(loaded.inputs.model);
+            job->expression_profile = std::move(loaded.inputs.expression);
+            job->expression_error = std::move(loaded.inputs.expression_error);
+            job->local_actions = std::move(loaded.inputs.local_actions);
+            job->local_actions_error = std::move(loaded.inputs.local_actions_error);
+            job->package_locator = std::move(loaded.locator);
+            job->done = true;
+        } catch (const std::exception& e) {
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->error = e.what();
+            job->done = true;
+        }
+    }).detach();
+}
+
 void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot) {
     const auto screen = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSize({std::min(960.0f, screen.x - 32), std::min(700.0f, screen.y - 32)},
@@ -96,36 +144,61 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##package-path", T(UiText::PackagePath), package_file_, sizeof(package_file_));
         ImGui::BeginDisabled(bool(package_job_));
-        if (ImGui::Button(L(UiText::ReadPackage))) {
-            auto job = std::make_shared<PackageJob>();
-            package_job_ = job;
-            const std::string path = package_file_;
-            std::thread([job, path] {
-                try {
-                    const auto file = std::filesystem::u8path(path);
-                    std::ifstream input(file, std::ios::binary);
-                    if (!input)
-                        throw std::runtime_error("cannot open package description");
-                    auto package = ParseCharacterPackage(std::string(std::istreambuf_iterator<char>(input), {}));
-                    std::shared_ptr<const ModelAssetInput> payload;
-                    if (package.source == SourceKind::External)
-                        payload =
-                            std::make_shared<const ModelAssetInput>(LoadModelPayload(file.parent_path(), package));
-                    std::lock_guard<std::mutex> lock(job->mutex);
-                    job->package = std::move(package);
-                    job->payload = std::move(payload);
-                    job->done = true;
-                } catch (const std::exception& e) {
-                    std::lock_guard<std::mutex> lock(job->mutex);
-                    job->error = e.what();
-                    job->done = true;
-                }
-            }).detach();
-        }
+        if (ImGui::Button(L(UiText::ReadPackage)))
+            StartPackageRead(package_file_);
         ImGui::EndDisabled();
-        if (package_job_)
+        if (package_job_) {
+            ImGui::SameLine();
             ImGui::TextUnformatted(T(UiText::ReadingFile));
-    } else if (catalog && catalog->rows && ImGui::BeginTable("source-columns", 2, ImGuiTableFlags_Resizable)) {
+        }
+        if (!expression_error_.empty())
+            Text(expression_error_);
+        if (!local_actions_error_.empty())
+            Text(local_actions_error_);
+        ImGui::Separator();
+        ImGui::TextUnformatted(T(UiText::RecentPackages));
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", FormatItemCount(language_, external_packages_.size()).c_str());
+        if (external_packages_.empty()) {
+            ImGui::TextDisabled("%s", T(UiText::NoRecentPackages));
+        } else if (ImGui::BeginListBox("##recent-packages", {-1, -1})) {
+            std::string remove_path;
+            std::string load_path;
+            const std::string active_path = package_locator_ ? package_locator_->descriptor_file : std::string{};
+            for (std::size_t i = 0; i < external_packages_.size(); ++i) {
+                const auto& entry = external_packages_[i];
+                ImGui::PushID(static_cast<int>(i));
+                const std::string title =
+                    !entry.display_name.empty() ? entry.display_name : (!entry.id.empty() ? entry.id : entry.descriptor_file);
+                const std::string label = title + "\n" + entry.descriptor_file + "###recent-pkg";
+                const float width =
+                    std::max(1.0f, ImGui::GetContentRegionAvail().x - 30 - ImGui::GetStyle().ItemSpacing.x);
+                const bool selected = !active_path.empty() && active_path == entry.descriptor_file && fits;
+                ImGui::BeginDisabled(bool(package_job_));
+                if (ImGui::Selectable(label.c_str(), selected, 0, {width, ImGui::GetTextLineHeight() * 2 + 10}))
+                    load_path = entry.descriptor_file;
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered()) {
+                    BeginHelp();
+                    Text(title);
+                    if (!entry.id.empty() && entry.id != title)
+                        Text(entry.id);
+                    Text(entry.descriptor_file);
+                    EndHelp();
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("x##remove-pkg"))
+                    remove_path = entry.descriptor_file;
+                ImGui::PopID();
+            }
+            ImGui::EndListBox();
+            if (!remove_path.empty() && RemoveExternalPackageRecord(external_packages_, remove_path))
+                ++external_packages_revision_;
+            else if (!load_path.empty())
+                StartPackageRead(load_path);
+        }
+    } else if (catalog && catalog->rows &&
+               ImGui::BeginTable("source-columns", 2, ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn(T(UiText::SourceColumn), ImGuiTableColumnFlags_WidthStretch, 0.65f);
         ImGui::TableSetupColumn(T(UiText::SelectionDetails), ImGuiTableColumnFlags_WidthStretch, 0.35f);
         ImGui::TableNextRow();
@@ -133,7 +206,7 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##source-search", T(UiText::SearchSources), source_filter_, sizeof(source_filter_));
         if (ImGui::SmallButton(L(UiText::RefreshList)))
-            host.Post(RequestCatalog{true});
+            Post(host, RequestCatalog{true});
         const auto& rows = *catalog->rows;
         if (listed_rows_ != catalog->rows || listed_skins_ != catalog->skins || listed_kind_ != source_kind_ ||
             listed_filter_ != source_filter_) {
@@ -212,14 +285,15 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
             Text(request->error);
             for (const auto& error : source.errors)
                 Text(error);
-#if HKSR_DEVELOPMENT_UI
+#if HKSR_DEVELOPMENT
             if (ImGui::CollapsingHeader(L(UiText::TechnicalDetails))) {
                 if (source.character)
                     Text(source.character->display_name);
             }
 #endif
             if (ImGui::SmallButton(L(UiText::RetryPreparation)))
-                BeginSourceRequest(host, RetrySource{source_request_}, payload_);
+                BeginSourceRequest(host, RetrySource{source_request_}, payload_, expression_profile_,
+                                   expression_error_, package_locator_, local_actions_, local_actions_error_);
         } else
             Text(T(UiText::SelectSourceHint));
         ImGui::EndTable();
@@ -329,15 +403,17 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
                                      {0, std::sin(half), 0, std::cos(half)}};
         if (request->result.character->source == SourceKind::External && !payload_)
             message_ = T(UiText::ReloadExternal);
-        else
-            create_serial_ = host.Post(AddPreparedCharacter{source_request_,
-                                                            "",
-                                                            {},
-                                                            placement,
-                                                            payload_,
-                                                            {},
-                                                            near_player_,
-                                                            {player_offset_[0], player_offset_[1], player_offset_[2]}});
+        else {
+            AddPreparedCharacter create{
+                source_request_, "", {},           placement,
+                payload_,        {}, near_player_, {player_offset_[0], player_offset_[1], player_offset_[2]}};
+            create.expression_profile = expression_profile_;
+            create.expression_error = expression_error_;
+            create.local_actions = local_actions_;
+            create.local_actions_error = local_actions_error_;
+            create.package_locator = package_locator_;
+            create_serial_ = Post(host, std::move(create));
+        }
     }
     ImGui::EndDisabled();
     ImGui::SameLine();

@@ -1,5 +1,6 @@
 #pragma once
 #include <hksr/framework/layout/LayoutStorage.hpp>
+#include <hksr/framework/assets/LocatedPackageInputs.hpp>
 #include <deque>
 #include <mutex>
 
@@ -18,6 +19,7 @@ struct LayoutIoResult {
     std::optional<SceneLayout> layout;
     std::vector<std::string> names;
     std::string error;
+    std::map<std::uint64_t, LocatedPackageInputs> packages;
 };
 struct LayoutIoStatus {
     bool sealed = false;
@@ -31,7 +33,8 @@ struct LayoutIoStatus {
 // on ONE background owner. No game callbacks or managed objects cross this boundary.
 class LayoutIo {
   public:
-    explicit LayoutIo(std::filesystem::path root) : storage_(std::move(root)) {}
+    explicit LayoutIo(std::filesystem::path root, AssetReadLog log = {})
+        : storage_(std::move(root)), log_(std::move(log)) {}
     std::uint64_t Submit(LayoutIoRequest);
     std::vector<LayoutIoResult> Take();
     void Pump();
@@ -46,6 +49,7 @@ class LayoutIo {
         LayoutIoRequest request;
     };
     LayoutStorage storage_;
+    AssetReadLog log_;
     mutable std::mutex mutex_;
     LayoutIoStatus status_;
     std::uint64_t next_ = 0;

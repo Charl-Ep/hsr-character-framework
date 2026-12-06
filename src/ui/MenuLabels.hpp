@@ -1,5 +1,5 @@
 #pragma once
-#include <hksr/framework/character/CharacterDirectory.hpp>
+#include <hksr/framework/catalog/CharacterDirectory.hpp>
 #include <hksr/framework/assets/CharacterPackage.hpp>
 #include <hksr/framework/catalog/SourceList.hpp>
 #include <hksr/framework/catalog/PlayerSourceGroups.hpp>

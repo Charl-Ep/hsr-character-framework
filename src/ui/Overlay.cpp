@@ -71,19 +71,48 @@ struct Overlay::State {
     bool initial_camera_presentations = false, preferences_applied = false, preferences_ready = false;
     std::uint64_t preference_revision = 0;
     std::optional<bool> saved_camera_presentations;
+    FollowPolicy initial_follow_policy;
+    std::uint64_t follow_policy_revision = 0;
+    bool follow_preferences_ready = false;
+    std::optional<FollowPolicy> saved_follow_policy;
+    std::filesystem::path formations_file;
+    FollowFormationLibrary initial_follow_formations = DefaultFollowFormationLibrary();
+    std::uint64_t follow_formations_revision = 0;
+    bool formations_ready = false;
+    std::optional<FollowFormationLibrary> saved_follow_formations;
+    std::filesystem::path package_history_file;
+    std::uint64_t saved_package_history_revision = 0;
+    std::uint64_t font_package_history_revision = 0;
     ImVector<ImWchar> font_ranges;
     std::shared_ptr<const api::CharacterCatalog> font_rows;
     std::shared_ptr<const api::CharacterSkinCatalog> font_skins;
-    void RefreshFonts(const CatalogSnapshot* catalog) {
-        if (!catalog || (catalog->rows == font_rows && catalog->skins == font_skins))
+    std::vector<std::shared_ptr<const LocalInteraction>> font_interactions;
+    void RefreshFonts(const ApplicationSnapshot& snapshot) {
+        const auto catalog = snapshot.catalog.get();
+        std::vector<std::shared_ptr<const LocalInteraction>> interactions;
+        for (const auto& actor : snapshot.characters)
+            if (actor.package.local_interaction)
+                interactions.push_back(actor.package.local_interaction);
+        const auto rows = catalog ? catalog->rows : nullptr;
+        const auto skins = catalog ? catalog->skins : nullptr;
+        const auto history_rev = menu.ExternalPackageHistoryRevision();
+        if (rows == font_rows && skins == font_skins && interactions == font_interactions &&
+            history_rev == font_package_history_revision)
             return;
-        font_rows = catalog->rows;
-        font_skins = catalog->skins;
+        font_rows = rows;
+        font_skins = skins;
+        font_interactions = std::move(interactions);
+        font_package_history_revision = history_rev;
         std::string names;
         auto append = [&](const auto& name) {
             names += name;
             names += '\n';
         };
+        for (const auto& record : menu.ExternalPackageHistory()) {
+            append(record.display_name);
+            append(record.id);
+            append(record.descriptor_file);
+        }
         if (font_rows) {
             for (const auto& row : font_rows->npcs.rows)
                 append(row.name);
@@ -96,6 +125,17 @@ struct Overlay::State {
         if (font_skins)
             for (const auto& row : font_skins->rows)
                 append(row.name);
+        for (const auto& profile : font_interactions) {
+            append(profile->nameplate);
+            append(profile->nameplate_icon);
+            append(profile->prompt);
+            for (const auto& [key, node] : profile->dialogue) {
+                (void)key;
+                append(node.text);
+                for (const auto& choice : node.choices)
+                    append(choice.label);
+            }
+        }
         auto ranges = BuildUiGlyphRanges(names);
         if (ranges.Size == font_ranges.Size &&
             std::memcmp(ranges.Data, font_ranges.Data, ranges.size_in_bytes()) == 0)
@@ -106,6 +146,34 @@ struct Overlay::State {
         AddUiFonts(font_ranges.Data);
         if (!ImGui_ImplDX11_CreateDeviceObjects())
             throw std::runtime_error("UI font texture creation failed");
+    }
+    void DrawInteractionLabels(const ApplicationSnapshot& snapshot) {
+        auto* draw = ImGui::GetBackgroundDrawList();
+        const auto screen = ImGui::GetIO().DisplaySize;
+        for (const auto& actor : snapshot.characters) {
+            if (!actor.active || !actor.interaction || !actor.interaction->viewport)
+                continue;
+            const auto& view = *actor.interaction;
+            const auto point = *view.viewport;
+            auto text = view.nameplate;
+            if (view.conversation && !view.text.empty()) {
+                if (!text.empty())
+                    text += '\n';
+                text += view.text;
+            } else if (view.nearby && !view.prompt.empty() && !visible) {
+                if (!text.empty())
+                    text += '\n';
+                text += view.prompt + "  [Alt+H]";
+            }
+            if (text.empty())
+                continue;
+            const auto wrap = std::min(360.0f, screen.x * .35f);
+            const auto size = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
+            const ImVec2 pos{point.x * screen.x - size.x / 2, (1 - point.y) * screen.y - size.y};
+            draw->AddRectFilled({pos.x - 6, pos.y - 3}, {pos.x + size.x + 6, pos.y + size.y + 3},
+                                IM_COL32(18, 18, 23, 203), 4);
+            draw->AddText(nullptr, 0, pos, IM_COL32(255, 255, 255, 255), text.c_str(), nullptr, wrap);
+        }
     }
     bool Inside(POINT point) const {
         if (!visible || !foreground)
@@ -338,33 +406,89 @@ struct Overlay::State {
     }
 };
 Overlay::Overlay() : state_(new State) {}
+void Overlay::SetAssetReadLog(std::function<void(const std::string&)> log) {
+    std::lock_guard<std::recursive_mutex> lock(state_->mutex);
+    state_->menu.SetAssetReadLog(std::move(log));
+}
 void Overlay::ConfigurePreferences(std::filesystem::path file) {
     const bool camera_presentations = ReadCameraPresentations(file);
+    const FollowPolicy follow_policy = ReadFollowPolicy(file);
+    const auto formations_path = file.parent_path() / L"formations.json";
+    const FollowFormationLibrary formations = ReadFollowFormations(formations_path);
+    const auto package_history_path = file.parent_path() / L"external-packages.json";
+    auto package_history = ReadExternalPackageHistory(package_history_path);
     std::lock_guard<std::recursive_mutex> lock(state_->mutex);
     state_->preferences = std::move(file);
+    state_->formations_file = formations_path;
+    state_->package_history_file = package_history_path;
     state_->initial_camera_presentations = camera_presentations;
     state_->saved_camera_presentations = camera_presentations;
+    state_->initial_follow_policy = follow_policy;
+    state_->saved_follow_policy = follow_policy;
+    state_->initial_follow_formations = formations;
+    state_->saved_follow_formations = formations;
+    const bool has_package_history = !package_history.empty();
+    state_->menu.SetExternalPackageHistory(std::move(package_history));
+    state_->saved_package_history_revision = state_->menu.ExternalPackageHistoryRevision();
+    state_->font_package_history_revision =
+        has_package_history ? static_cast<std::uint64_t>(-1) : state_->saved_package_history_revision;
 }
 std::string Overlay::FlushPreferences() {
     std::filesystem::path file;
+    std::filesystem::path formations_path;
+    std::filesystem::path package_history_path;
     std::optional<bool> camera;
+    std::optional<FollowPolicy> follow_policy;
+    std::optional<FollowFormationLibrary> follow_formations;
+    std::optional<std::vector<ExternalPackageRecord>> package_history;
+    std::uint64_t package_history_revision = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(state_->mutex);
         file = state_->preferences;
-        if (state_->application && state_->preferences_ready) {
+        formations_path = state_->formations_file;
+        package_history_path = state_->package_history_file;
+        package_history_revision = state_->menu.ExternalPackageHistoryRevision();
+        if (package_history_revision != state_->saved_package_history_revision)
+            package_history = state_->menu.ExternalPackageHistory();
+        if (state_->application) {
             const auto snapshot = state_->application->Snapshot();
-            if (snapshot.prepared && snapshot.camera_presentations_revision >= state_->preference_revision &&
+            if (snapshot.prepared && state_->preferences_ready &&
+                snapshot.camera_presentations_revision >= state_->preference_revision &&
                 state_->saved_camera_presentations != snapshot.camera_presentations)
                 camera = snapshot.camera_presentations;
+            if (snapshot.prepared && state_->follow_preferences_ready &&
+                snapshot.global_follow_policy_revision >= state_->follow_policy_revision &&
+                state_->saved_follow_policy != snapshot.global_follow_policy)
+                follow_policy = snapshot.global_follow_policy;
+            if (snapshot.prepared && state_->formations_ready &&
+                snapshot.follow_formations_revision >= state_->follow_formations_revision &&
+                state_->saved_follow_formations != snapshot.follow_formations)
+                follow_formations = snapshot.follow_formations;
         }
     }
-    if (file.empty() || !camera)
+    if (file.empty() || (!camera && !follow_policy && !follow_formations && !package_history))
         return {};
-    const bool saved = WriteCameraPresentations(file, *camera);
+    bool saved = true;
+    if (camera)
+        saved = WriteCameraPresentations(file, *camera) && saved;
+    if (follow_policy)
+        saved = WriteFollowPolicy(file, *follow_policy) && saved;
+    if (follow_formations && !formations_path.empty())
+        saved = WriteFollowFormations(formations_path, *follow_formations) && saved;
+    if (package_history && !package_history_path.empty())
+        saved = WriteExternalPackageHistory(package_history_path, *package_history) && saved;
     {
         std::lock_guard<std::recursive_mutex> lock(state_->mutex);
-        if (saved)
-            state_->saved_camera_presentations = *camera;
+        if (saved) {
+            if (camera)
+                state_->saved_camera_presentations = *camera;
+            if (follow_policy)
+                state_->saved_follow_policy = *follow_policy;
+            if (follow_formations)
+                state_->saved_follow_formations = *follow_formations;
+            if (package_history)
+                state_->saved_package_history_revision = package_history_revision;
+        }
         state_->menu.SettingsSaved(saved);
     }
     return saved ? std::string{} : "Preferences could not be saved: " + file.u8string();
@@ -380,10 +504,22 @@ void Overlay::Draw(IDXGISwapChain* chain, ApplicationService& application, std::
         const auto snapshot = application.Snapshot();
         if (!s.preferences_applied && snapshot.prepared && !snapshot.closing) {
             s.preference_revision = snapshot.camera_presentations_revision + 1;
+            s.follow_policy_revision = snapshot.global_follow_policy_revision + 1;
+            s.follow_formations_revision = snapshot.follow_formations_revision + 1;
             application.Post(SetCameraPresentations{s.initial_camera_presentations},
                              [state = &s](const CommandReply& reply) {
                                  std::lock_guard<std::recursive_mutex> lock(state->mutex);
                                  state->preferences_ready = reply.accepted;
+                             });
+            application.Post(SetGlobalFollowPolicy{s.initial_follow_policy},
+                             [state = &s](const CommandReply& reply) {
+                                 std::lock_guard<std::recursive_mutex> lock(state->mutex);
+                                 state->follow_preferences_ready = reply.accepted;
+                             });
+            application.Post(SetFollowFormations{s.initial_follow_formations},
+                             [state = &s](const CommandReply& reply) {
+                                 std::lock_guard<std::recursive_mutex> lock(state->mutex);
+                                 state->formations_ready = reply.accepted;
                              });
             s.preferences_applied = true;
         }
@@ -404,17 +540,19 @@ void Overlay::Draw(IDXGISwapChain* chain, ApplicationService& application, std::
             s.Initialize(device.Get(), description.OutputWindow);
         ContextScope imgui(s.imgui);
         DeviceScope state(s.context.Get(), s.render_state.Get());
-        s.RefreshFonts(snapshot.catalog.get());
+        s.RefreshFonts(snapshot);
         const bool foreground = GetForegroundWindow() == s.window;
         s.foreground = foreground; // reconcile real OS ownership, not only received focus messages
         s.request_mouse(s.visible && foreground);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
+        if (!snapshot.closing)
+            s.DrawInteractionLabels(snapshot);
         if (s.visible && !snapshot.closing)
             s.menu.Draw(application, snapshot);
         ImGui::Render();
-        if (!s.visible || !ImGui::GetDrawData()->CmdListsCount)
+        if (!ImGui::GetDrawData()->CmdListsCount)
             return;
         ComPtr<ID3D11Texture2D> buffer;
         Require(chain->GetBuffer(0, IID_PPV_ARGS(&buffer)), "UI back buffer");
@@ -425,6 +563,10 @@ void Overlay::Draw(IDXGISwapChain* chain, ApplicationService& application, std::
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     } catch (const std::exception& error) {
         s.error = error.what();
+        s.failed = true;
+        s.Release();
+    } catch (...) {
+        s.error = "unknown UI overlay failure";
         s.failed = true;
         s.Release();
     }

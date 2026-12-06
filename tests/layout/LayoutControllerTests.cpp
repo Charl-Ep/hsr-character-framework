@@ -1,7 +1,7 @@
 #include "../support/LegacyScriptFixture.hpp"
 #include <hksr/framework/layout/LayoutController.hpp>
 #include <hksr/framework/layout/LayoutStorage.hpp>
-#include <hksr/presentation/PresentationBindings.hpp>
+#include <hksr/bindings/PresentationBindings.hpp>
 #include <hksr/framework/character/SceneCharacters.hpp>
 #include <hksr/framework/host/RuntimeServices.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramRuntime.hpp>
@@ -69,7 +69,7 @@ void TestLayoutController() {
                            {reinterpret_cast<void*>(release), &info},
                            {},
                            {}};
-    RuntimeServices runtime(objects, bindings);
+    RuntimeServices runtime(objects, std::make_unique<hksr::api::PresentationContext>(objects, bindings));
     CatalogReaders readers;
     readers.characters = [] {
         api::CharacterCatalog c;
@@ -135,7 +135,7 @@ void TestLayoutController() {
     store.SaveNamed("first", saved);
     auto io = std::make_shared<LayoutIo>(folder);
     CatalogBrowser catalog(readers);
-    SceneCharacters registry(runtime.Sessions(false), SceneCharacters::Create{});
+    SceneCharacters registry(runtime.Sessions(), SceneCharacters::Create{});
     auto visual_input = std::make_shared<VisualProgramInput>();
     visual_input->program = std::make_shared<VisualProgram>(ParseLegacyVisualProgram(R"({
         "format":"hksr.visual-program","id":"saved-program","source":"battle/config","scope":"scene","effects":{},
@@ -277,7 +277,7 @@ void TestLayoutController() {
 
     // A new controller/registry is a new process: deleted actors stay deleted.
     CatalogBrowser fresh_catalog(readers);
-    SceneCharacters fresh(runtime.Sessions(false), SceneCharacters::Create{});
+    SceneCharacters fresh(runtime.Sessions(), SceneCharacters::Create{});
     auto fresh_io = std::make_shared<LayoutIo>(folder);
     LayoutController fresh_control(fresh, fresh_catalog, fresh_io);
     fresh_control.Advance(mapA);
@@ -297,7 +297,7 @@ void TestLayoutController() {
         f << "broken";
     }
     CatalogBrowser broken_catalog(readers);
-    SceneCharacters broken(runtime.Sessions(false), SceneCharacters::Create{});
+    SceneCharacters broken(runtime.Sessions(), SceneCharacters::Create{});
     auto broken_io = std::make_shared<LayoutIo>(folder);
     LayoutController broken_control(broken, broken_catalog, broken_io);
     broken_control.Advance(SceneAddress{"corrupt", 3});
@@ -387,7 +387,7 @@ void TestLayoutController() {
         store.SaveCurrent(exploration);
         auto isolated_io = std::make_shared<LayoutIo>(folder);
         CatalogBrowser isolated_catalog(readers);
-        SceneCharacters isolated_registry(runtime.Sessions(false), SceneCharacters::Create{});
+        SceneCharacters isolated_registry(runtime.Sessions(), SceneCharacters::Create{});
         LayoutController isolated(isolated_registry, isolated_catalog, isolated_io);
         const SceneAddress address{exploration.scene, 7};
         for (unsigned i = 0; i < 32; ++i) {
@@ -426,7 +426,7 @@ void TestLayoutController() {
         input->program = input->tasks->visual;
         auto task_io = std::make_shared<LayoutIo>(folder);
         CatalogBrowser task_catalog(readers);
-        SceneCharacters task_registry(runtime.Sessions(false), SceneCharacters::Create{});
+        SceneCharacters task_registry(runtime.Sessions(), SceneCharacters::Create{});
         task_registry.ConfigurePrograms({{}, {{"saved-tasks", input}}});
         LayoutController task_control(task_registry, task_catalog, task_io);
         const SceneAddress address{tasks.scene, 9};
@@ -474,7 +474,7 @@ void TestLayoutController() {
         store.SaveCurrent(reaction);
         auto reaction_io = std::make_shared<LayoutIo>(folder);
         CatalogBrowser reaction_catalog(readers);
-        SceneCharacters reaction_registry(runtime.Sessions(false), SceneCharacters::Create{});
+        SceneCharacters reaction_registry(runtime.Sessions(), SceneCharacters::Create{});
         LayoutController reaction_control(reaction_registry, reaction_catalog, reaction_io);
         const SceneAddress address{reaction.scene, 8};
         for (unsigned i = 0; i < 32; ++i) {
@@ -490,5 +490,50 @@ void TestLayoutController() {
               "saved reaction identity was not resolved");
         reaction_control.Close();
         reaction_registry.Shutdown();
+    }
+    // Independent-clip characters in Default State must queue default idle on scene entry without
+    // leaving Default State, while explicit saved/selected actions keep priority and official actors stay untouched.
+    {
+        std::map<std::uint64_t, std::uint64_t> queued_at_create;
+        SceneCharacters entry_registry(
+            runtime.Sessions(),
+            [&](CharacterSession& session, const api::WorldFrame&, const SceneCreation& creation) {
+                queued_at_create[creation.id] = session.Status().selected_action;
+                throw std::runtime_error("stop after observing creation queue");
+            });
+        api::WorldFrame frame{};
+        int dummy_world = 0, dummy_manager = 0;
+        frame.world = reinterpret_cast<api::GameWorld*>(&dummy_world);
+        frame.manager = {reinterpret_cast<api::EntityManager*>(&dummy_manager), {true, 0}};
+        frame.disposing = {false, {true, 0}};
+        frame.battle = {false, {true, 0}};
+        const SceneAddress address{"entry-idle-scene", 1};
+
+        CharacterPlan default_independent;
+        default_independent.package.id = "indep-default";
+        default_independent.package.direct_visual.emplace();
+        const auto id_default = entry_registry.Add(address.key, default_independent, std::nullopt, CharacterPlacement{});
+
+        CharacterPlan explicit_independent = default_independent;
+        explicit_independent.package.id = "indep-explicit";
+        const auto id_explicit =
+            entry_registry.Add(address.key, explicit_independent,
+                               PlacedAction{ActionDomain::Exploration, FreeStyleState{"Talk01"}}, CharacterPlacement{});
+
+        CharacterPlan official_actor;
+        official_actor.package.id = "official-default";
+        const auto id_official = entry_registry.Add(address.key, official_actor, std::nullopt, CharacterPlacement{});
+
+        for (unsigned i = 0; i < 4; ++i)
+            entry_registry.Service(frame, address, runtime.Appearance(), {});
+
+        Check(queued_at_create.at(id_default) == 0 && !entry_registry.DesiredAction(id_default).has_value(),
+              "default-state B1 independent character should stay on native controller without queuing an entry clip");
+        Check(queued_at_create.at(id_explicit) == 1 && entry_registry.DesiredAction(id_explicit).has_value() &&
+                  std::get<FreeStyleState>(entry_registry.DesiredAction(id_explicit)->request).name == "Talk01",
+              "explicit action on independent character was not queued");
+        Check(queued_at_create.at(id_official) == 0,
+              "official actor unexpectedly received entry queue");
+        entry_registry.Shutdown();
     }
 }

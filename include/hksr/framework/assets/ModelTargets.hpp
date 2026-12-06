@@ -1,6 +1,7 @@
 #pragma once
 #include <hksr/framework/assets/ModelAssets.hpp>
 #include <hksr/unity/SceneObjects.hpp>
+#include <hksr/unity/VisualObjects.hpp>
 
 namespace hksr::framework {
 struct ModelTargetReceipt {
@@ -14,10 +15,11 @@ struct ModelTargetReceipt {
 // Keep both native hierarchies alive until Prepare has consumed these targets.
 class ModelTargets {
   public:
-    explicit ModelTargets(const api::ModelServices& services) : roots_(services.CreateRoots()) {}
+    explicit ModelTargets(const api::UnityObjectResources& objects) : roots_(objects.CreateRoots()) {}
     ModelTargetReceipt Discover(api::ManagedObjects& objects, const api::SceneObjects& scene,
                                 const api::ManagedArrays& arrays, const api::RendererAccess& renderers,
-                                const ModelAssetInput& input, void* instance_art, void* source_art);
+                                const ModelAssetInput& input, void* instance_art, void* source_art,
+                                const api::VisualObjects* visuals = nullptr);
     BindingResult Close();
 
   private:

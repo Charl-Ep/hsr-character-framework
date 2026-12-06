@@ -76,12 +76,12 @@ struct TaskInputDraft {
             Changed();
         }
     }
-    void Query(ApplicationService& host) {
+    void Query(ApplicationService& host, ApplicationService::ReplySink sink = {}) {
         if (!dirty || pending)
             return;
         auto query = command;
         query.input.operation = TaskControlOperation::Query;
-        pending = host.Post(std::move(query));
+        pending = host.Post(std::move(query), std::move(sink));
         sent_revision = revision;
         dirty = false;
     }

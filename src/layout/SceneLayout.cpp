@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <set>
 #include <stdexcept>
+#include <filesystem>
 #include <tuple>
 
 namespace hksr::framework {
@@ -19,6 +20,7 @@ bool Finite(api::Position3 p) {
 SceneLayout CaptureSceneLayout(const SceneCharacters& registry, const std::string& scene) {
     SceneLayout result;
     result.scene = scene;
+    result.follow_formation_id = registry.FollowFormations().active_formation_id;
     for (auto id : registry.Ids()) {
         const auto status = registry.Status(id);
         if (status.scene != scene || status.deleting)
@@ -29,13 +31,26 @@ SceneLayout CaptureSceneLayout(const SceneCharacters& registry, const std::strin
         SavedCharacter row;
         row.key = id;
         if (plan.source_intent)
-            row.source = *plan.source_intent;
-        else if (plan.package.source == SourceKind::Official && !plan.package.appearance && !plan.payload)
+            std::visit([&](const auto &source) {
+                using T = std::decay_t<decltype(source)>;
+                if constexpr (std::is_same_v<T, CharacterPackage>) {
+                    if (!plan.package_locator)
+                        throw std::runtime_error("external layout source has no recoverable package locator");
+                    Need(plan.package_locator->expected_package_id == source.id, "package locator identity differs from source intent");
+                    row.source = *plan.package_locator;
+                } else
+                    row.source = source;
+            }, *plan.source_intent);
+        else if (plan.package_locator && plan.package.source == SourceKind::External) {
+            Need(plan.package_locator->expected_package_id == plan.package.id, "package locator identity differs from source");
+            row.source = *plan.package_locator;
+        } else if (plan.package.source == SourceKind::Official && !plan.package.appearance && !plan.payload)
             row.source = BrowseNpc{plan.package.npc_id};
         else
             throw std::runtime_error("layout source identity unavailable for character " + std::to_string(id));
         row.placement = status.placement;
         row.look = status.look;
+        row.follow = status.follow.intent;
         row.enabled = status.enabled;
         row.restore = registry.CaptureRestoreState(id);
         row.task_catalog = status.task_catalog;
@@ -146,10 +161,24 @@ std::optional<PlacedAction> RestoreLayoutAction(const std::optional<SavedAction>
 }
 void ValidateSceneLayout(const SceneLayout& layout) {
     Need(!layout.scene.empty() && layout.scene.find('\0') == std::string::npos, "layout needs a map identity");
+    Need(layout.follow_formation_id.find('\0') == std::string::npos, "invalid saved follow formation id");
     std::set<std::uint64_t> keys;
     for (const auto& row : layout.characters) {
         Need(row.key && keys.insert(row.key).second, "duplicate or zero layout character key");
-        Need(!std::holds_alternative<CharacterPackage>(row.source), "external package layouts are not supported yet");
+        if (const auto *locator = std::get_if<PackageLocator>(&row.source)) {
+            Need(!locator->descriptor_file.empty() && locator->descriptor_file.find('\0') == std::string::npos &&
+                     std::filesystem::u8path(locator->descriptor_file).is_absolute(), "invalid package descriptor locator");
+            Need(!locator->expected_package_id.empty() && locator->expected_package_id.find('\0') == std::string::npos,
+                 "invalid package locator identity");
+        }
+        if (const auto &expression = row.restore.expression_selection) {
+            Need(std::isfinite(expression->transition_seconds) && expression->transition_seconds >= 0,
+                 "invalid expression transition");
+            Need(!expression->pose || (!expression->pose->empty() && expression->pose->find('\0') == std::string::npos),
+                 "invalid expression pose key");
+        }
+        for (const auto& renderer : row.restore.hidden_model_parts)
+            Need(!renderer.empty() && renderer.find('\0') == std::string::npos, "invalid saved model part");
         Need(row.restore.presentation_phase.find('\0') == std::string::npos, "invalid saved presentation phase");
         Need(row.restore.playback_rate == 1 || row.restore.playback_rate == 2, "playback rate must be 1 or 2");
         if (row.restore.visual_state)
@@ -178,12 +207,33 @@ void ValidateSceneLayout(const SceneLayout& layout) {
                  row.look.mode == LookMode::Player || row.look.mode == LookMode::Instance ||
                  row.look.mode == LookMode::Point,
              "invalid gaze mode");
+        Need(row.follow.mode == FollowMode::Disabled || row.follow.mode == FollowMode::Player ||
+                 row.follow.mode == FollowMode::Instance,
+             "invalid follow mode");
+        {
+            const auto& d = row.follow.distances;
+            auto finite_nonneg = [](float v) { return std::isfinite(v) && v >= 0.f; };
+            Need(finite_nonneg(d.stop_distance) && finite_nonneg(d.walk_distance) && finite_nonneg(d.run_distance) &&
+                     finite_nonneg(d.sprint_distance) && finite_nonneg(d.teleport_distance) && d.stop_distance >= 0.2f &&
+                     d.walk_distance >= d.stop_distance && d.run_distance >= d.walk_distance &&
+                     d.sprint_distance >= d.run_distance && d.teleport_distance >= d.sprint_distance,
+                 "invalid saved follow distances");
+            Need(std::isfinite(row.follow.slot_offset_x) && std::isfinite(row.follow.slot_offset_z) &&
+                     std::abs(row.follow.slot_offset_x) <= 12.f && std::abs(row.follow.slot_offset_z) <= 12.f,
+                 "invalid saved follow slot offset");
+        }
         if (row.action)
             std::visit(
                 [](const auto& action) {
                     using T = std::decay_t<decltype(action)>;
                     if constexpr (std::is_same_v<T, NpcMotion>)
-                        Need(action.id != 0, "NPC motion ID must be nonzero");
+                        if (action.package)
+                            Need(!action.package->package_id.empty() && !action.package->action_key.empty() &&
+                                 action.package->package_id.find('\0') == std::string::npos &&
+                                 action.package->action_key.find('\0') == std::string::npos,
+                                 "NPC package selection needs package/key");
+                        else
+                            Need(action.id != 0, "NPC motion ID must be nonzero");
                     else if constexpr (std::is_same_v<T, BattleIdle>) {
                     } else if constexpr (std::is_same_v<T, VisualActionKey>)
                         Need(!action.character_config.empty() &&
@@ -212,6 +262,10 @@ void ValidateSceneLayout(const SceneLayout& layout) {
             Need(row.look.target != row.key && keys.count(row.look.target) != 0,
                  "gaze target must be another character in this map layout");
     for (const auto& row : layout.characters)
+        if (row.follow.mode == FollowMode::Instance)
+            Need(row.follow.target != row.key && keys.count(row.follow.target) != 0,
+                 "follow target must be another character in this map layout");
+    for (const auto& row : layout.characters)
         if (row.restore.visual_state) {
             auto check = [&](const auto& context) {
                 for (const auto& [name, id] : context.inputs.targets)
@@ -231,12 +285,20 @@ void ValidateSceneLayout(const SceneLayout& layout) {
                 Need(!id || keys.count(id) != 0, "task target must be a character in this map layout");
 }
 bool SameLayout(const SceneLayout& a, const SceneLayout& b) {
-    if (a.scene != b.scene || a.characters.size() != b.characters.size())
+    if (a.scene != b.scene || a.follow_formation_id != b.follow_formation_id ||
+        a.characters.size() != b.characters.size())
         return false;
     auto position = [](auto x, auto y) { return x.x == y.x && x.y == y.y && x.z == y.z; };
     for (std::size_t i = 0; i < a.characters.size(); ++i) {
         const auto& x = a.characters[i];
         const auto& y = b.characters[i];
+        if (x.restore.hidden_model_parts != y.restore.hidden_model_parts ||
+            bool(x.restore.expression_selection) != bool(y.restore.expression_selection))
+            return false;
+        if (x.restore.expression_selection &&
+            (x.restore.expression_selection->pose != y.restore.expression_selection->pose ||
+             x.restore.expression_selection->transition_seconds != y.restore.expression_selection->transition_seconds))
+            return false;
         if (x.restore.playback_rate != y.restore.playback_rate)
             return false;
         if (x.task_catalog != y.task_catalog || bool(x.restore.task_selection) != bool(y.restore.task_selection) ||
@@ -253,7 +315,8 @@ bool SameLayout(const SceneLayout& a, const SceneLayout& b) {
         if (x.key != y.key || x.enabled != y.enabled || x.placement.snap_to_ground != y.placement.snap_to_ground ||
             x.look.max_distance != y.look.max_distance || x.restore.presentation_phase != y.restore.presentation_phase ||
             x.source.index() != y.source.index() || x.look.mode != y.look.mode || x.look.target != y.look.target ||
-            !position(x.look.point, y.look.point) || !position(x.placement.position, y.placement.position))
+            x.follow != y.follow || !position(x.look.point, y.look.point) ||
+            !position(x.placement.position, y.placement.position))
             return false;
         const auto p = x.placement.rotation, q = y.placement.rotation;
         if (p.x != q.x || p.y != q.y || p.z != q.z || p.w != q.w)
@@ -269,8 +332,12 @@ bool SameLayout(const SceneLayout& a, const SceneLayout& b) {
         } else if (const auto* skin = std::get_if<BrowseSkin>(&x.source)) {
             if (skin->skin_id != std::get<BrowseSkin>(y.source).skin_id)
                 return false;
-        } else
-            return false; // unsupported authored sources are never silently considered saved
+        } else if (const auto *locator = std::get_if<PackageLocator>(&x.source)) {
+            const auto &other = std::get<PackageLocator>(y.source);
+            if (locator->descriptor_file != other.descriptor_file ||
+                locator->expected_package_id != other.expected_package_id)
+                return false;
+        }
         if (x.action.has_value() != y.action.has_value())
             return false;
         if (x.action) {
@@ -281,7 +348,10 @@ bool SameLayout(const SceneLayout& a, const SceneLayout& b) {
                     using T = std::decay_t<decltype(left)>;
                     const auto& right = std::get<T>(*y.action);
                     if constexpr (std::is_same_v<T, NpcMotion>)
-                        return left.id == right.id;
+                        return left.package && right.package
+                            ? left.package->package_id == right.package->package_id &&
+                              left.package->action_key == right.package->action_key
+                            : !left.package && !right.package && left.id == right.id;
                     else if constexpr (std::is_same_v<T, BattleIdle>)
                         return true;
                     else if constexpr (std::is_same_v<T, VisualActionKey>)

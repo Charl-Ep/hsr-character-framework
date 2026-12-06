@@ -192,7 +192,7 @@ void TestPrivateVisuals() {
     const api::ManagedArrays arrays({{}, M(Length), M(Get), {}});
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
@@ -204,7 +204,7 @@ void TestPrivateVisuals() {
     }
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(visual.Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::Prefab)
                   .complete);
         Check(visual.Status().source == &prefab);
@@ -219,7 +219,7 @@ void TestPrivateVisuals() {
     }
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
@@ -241,7 +241,7 @@ void TestPrivateVisuals() {
         Reset();
         animator_count = 2;
         const auto before = clones;
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             !visual
                  .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
@@ -251,7 +251,7 @@ void TestPrivateVisuals() {
     {
         Reset();
         ctor_fault = true;
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(!visual.Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::Prefab)
                    .complete);
         Check(!visual.Close(visuals).complete);
@@ -261,7 +261,7 @@ void TestPrivateVisuals() {
     {
         Reset();
         clone_fault = true;
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(!visual.Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::Prefab)
                    .complete);
         Check(art.alive && !visual.Status().art && !visual.Close(visuals).complete);
@@ -271,7 +271,7 @@ void TestPrivateVisuals() {
     {
         Reset();
         return_alias = true;
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(!visual.Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::Prefab)
                    .complete);
         Check(!visual.Close(visuals).complete);
@@ -281,7 +281,7 @@ void TestPrivateVisuals() {
     {
         Reset();
         activate_fault = true;
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(!visual.Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::Prefab)
                    .complete);
         Check(!visual.Close(visuals).complete);
@@ -290,17 +290,17 @@ void TestPrivateVisuals() {
     }
     Reset();
     ReleaseResolver resolver;
-    api::InstallModelReleaseHooks(resolver);
+    api::BindModelReleaseHooks(resolver);
     const api::ArtAdmission admission({M(Supply), M(Unload), {}, offsetof(Model, path), true});
     const api::ModelAccess access({M(Art)});
     auto* component = reinterpret_cast<api::CharacterModelComponent*>(&model);
     {
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
                 .complete);
-        framework::ArtSlot slot(visual, TestModelServices(refs, lifetime, {}, {}, access, admission),
+        framework::ArtSlot slot(visual, admission, access, std::make_unique<api::ManagedRoots>(refs),
                                 {BeforePayload, FailedPayload, nullptr});
         model.current = &prefab;
         slot.Submit(objects, component);
@@ -322,12 +322,12 @@ void TestPrivateVisuals() {
     }
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
                 .complete);
-        framework::ArtSlot slot(visual, TestModelServices(refs, lifetime, {}, {}, access, admission),
+        framework::ArtSlot slot(visual, admission, access, std::make_unique<api::ManagedRoots>(refs),
                                 {BeforePayload, FailedPayload, nullptr});
         model.current = &prefab;
         supply_fault = true;
@@ -343,12 +343,12 @@ void TestPrivateVisuals() {
     }
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
                 .complete);
-        framework::ArtSlot slot(visual, TestModelServices(refs, lifetime, {}, {}, access, admission),
+        framework::ArtSlot slot(visual, admission, access, std::make_unique<api::ManagedRoots>(refs),
                                 {BeforePayload, FailedPayload, nullptr});
         model.current = &prefab;
         slot.Submit(objects, component);
@@ -364,12 +364,12 @@ void TestPrivateVisuals() {
     }
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
                 .complete);
-        framework::ArtSlot slot(visual, TestModelServices(refs, lifetime, {}, {}, access, admission), {});
+        framework::ArtSlot slot(visual, admission, access, std::make_unique<api::ManagedRoots>(refs), {});
         model.current = &prefab;
         skip_adoption = true;
         slot.Submit(objects, component);
@@ -390,12 +390,12 @@ void TestPrivateVisuals() {
     }
     {
         Reset();
-        framework::PrivateVisual visual(*TestModelServices(refs, lifetime));
+        framework::PrivateVisual visual(*TestAppearanceProviders(refs, lifetime).objects);
         Check(
             visual
                 .Prepare(objects, scene, arrays, visuals, "asset/player.prefab", framework::VisualRoot::UniqueAnimator)
                 .complete);
-        framework::ArtSlot slot(visual, TestModelServices(refs, lifetime, {}, {}, access, admission), {});
+        framework::ArtSlot slot(visual, admission, access, std::make_unique<api::ManagedRoots>(refs), {});
         model.current = &prefab;
         slot.Submit(objects, component);
         model.current = &source;

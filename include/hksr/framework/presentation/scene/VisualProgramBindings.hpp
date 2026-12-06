@@ -14,7 +14,7 @@
 
 namespace hksr::framework {
 class HitInbox;
-class MovementPlacementIntent;
+class ActorMovementController;
 class TaskContextRegistry;
 struct VisualProgramSignal {
     std::uint64_t generation = 0, intent = 0;
@@ -29,13 +29,14 @@ struct VisualProgramProviders {
 struct VisualProgramBindings {
     std::uint64_t character = 0;
     std::shared_ptr<TaskContextRegistry> task_contexts;
+    std::shared_ptr<const TaskParticipantWatcher> participant_watcher;
     std::map<std::string, api::EntityOrigin> targets;
     std::function<api::EntityOrigin(std::uint64_t)> resolve_character;
     std::function<std::shared_ptr<HitInbox>(api::EntityOrigin)> resolve_hit_receiver;
     std::function<std::string(api::EntityOrigin)> resolve_movement_source;
     std::function<VisualStepResult(std::uint64_t)> restore_target;
     VisualProgramProviders providers;
-    std::shared_ptr<MovementPlacementIntent> placement_intent;
+    std::shared_ptr<ActorMovementController> placement_intent;
     std::function<std::optional<api::PlacementSnapshot>()> pending_placement;
     std::shared_ptr<api::CharacterSkin> skin;
 };

@@ -34,12 +34,13 @@ class TaskContextEndpoint {
     std::vector<std::weak_ptr<TaskEventSubscription>> events_;
 };
 // Engine-thread registry owned by SceneCharacters, not a game-world search.
-class TaskContextRegistry {
+class TaskContextRegistry final : public TaskParticipantWatcher {
   public:
     void Register(std::uint64_t, const std::shared_ptr<TaskContextEndpoint>&);
     std::shared_ptr<TaskContextEndpoint> Find(std::uint64_t) const;
     std::shared_ptr<const TaskEventReceipt> Dispatch(TaskEventKind, std::uint64_t recipient,
                                                      std::uint64_t source) const;
+    std::function<bool()> BindParticipants(const VisualContextBinding&) const override;
 
   private:
     std::map<std::uint64_t, std::weak_ptr<TaskContextEndpoint>> receivers_;

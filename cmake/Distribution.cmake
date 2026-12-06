@@ -22,6 +22,7 @@ if(NOT HKSR_DEVELOPMENT)
             "-DCPACK=${CMAKE_CPACK_COMMAND}" "-DARCHIVE_NAME=CharacterFramework-${PROJECT_VERSION}-win64.zip"
             "-DLOADER=$<TARGET_FILE:CharacterExtensionTests>"
             "-DSCRIPT_READER=$<TARGET_FILE:CharacterRuntimeTests>"
+            "-DACTION_PACKAGE_READER=$<TARGET_FILE:CharacterNpcActionPackageTests>"
             -P "${CMAKE_CURRENT_LIST_DIR}/TestDistribution.cmake")
         set_tests_properties(framework.package PROPERTIES TIMEOUT 60)
     endif()

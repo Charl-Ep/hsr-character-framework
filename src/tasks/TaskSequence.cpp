@@ -863,6 +863,10 @@ void TaskSequenceExecution::Advance(double seconds, std::uint64_t frame, double 
         s.status.issues.push_back(e.what());
         s.pending_stop.reset();
         s.Close(TaskExitReason::Failed);
+    } catch (...) {
+        s.status.issues.push_back("unknown task sequence failure");
+        s.pending_stop.reset();
+        s.Close(TaskExitReason::Failed);
     }
     s.FlushStop();
     s.CollectRequests();

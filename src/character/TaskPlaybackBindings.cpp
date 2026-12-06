@@ -1,4 +1,4 @@
-#include <hksr/framework/presentation/playback/TaskPlaybackBindings.hpp>
+#include <hksr/framework/character/TaskPlaybackBindings.hpp>
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
 #include <stdexcept>
 

@@ -7,7 +7,7 @@
 #include "../ui/PresentHook.hpp"
 #include "DiagnosticQueue.hpp"
 #include "StopDrain.hpp"
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
 #include "../development/ObservationBridge.hpp"
 #include "../../tools/DevelopmentControl.hpp"
 #include "../../tools/VisualProgramInputs.hpp"
@@ -18,6 +18,8 @@
 #include <fstream>
 #include <share.h>
 #include <cstring>
+#include <sstream>
+#include <iomanip>
 
 namespace {
 struct Extension {
@@ -28,9 +30,11 @@ struct Extension {
     std::atomic<bool> stop{false}, done{false};
     std::shared_ptr<hksr::framework::FrameworkHost> framework;
     hksr::api::RuntimeSubscription runtime;
+    hksr::api::RuntimeDiagnosticSubscription startup_diagnostics;
     std::unique_ptr<hksr::framework::HttpControl> http;
     std::shared_ptr<hksr::framework::LayoutIo> layouts;
     std::shared_ptr<hksr::framework::ActionSourceStore> action_sources;
+    std::filesystem::path root_dir;
     std::filesystem::path http_settings;
     std::optional<std::filesystem::file_time_type> http_modified;
     bool http_checked = false;
@@ -71,7 +75,7 @@ struct Extension {
             }
         }
     }
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
     std::unique_ptr<hksr::research::DevelopmentControl> control;
     std::shared_ptr<hksr::research::VisualProgramOverrides> visual_inputs =
         std::make_shared<hksr::research::VisualProgramOverrides>();
@@ -82,8 +86,7 @@ struct Extension {
             return;
         std::error_code timing_error;
         framework->SetOperationTracing(
-            std::filesystem::exists(http_settings.parent_path() / L"ENABLE_OPERATION_TIMING", timing_error) &&
-            !timing_error);
+            std::filesystem::exists(root_dir / L"ENABLE_OPERATION_TIMING", timing_error) && !timing_error);
         if (!control)
             control = std::make_unique<hksr::research::DevelopmentControl>(
                 GetCurrentProcessId(),
@@ -94,9 +97,14 @@ struct Extension {
                     [this] { return framework->Application().Snapshot(); },
                     [this](auto character, auto inputs) { visual_inputs->Set(character, std::move(inputs)); },
                     [this](auto character, auto signal) { visual_inputs->Push(character, std::move(signal)); },
+                    [this] { return hksr::research::ReadTaskCatalogInputs(root_dir / L"Scripts"); },
+                    [this](const auto& descriptor) {
+                        return hksr::research::ReadExternalPackage(descriptor,
+                                                                   [this](const auto& message) { Log(message); });
+                    },
                     [this] {
-                        return hksr::research::ReadTaskCatalogInputs(
-                            http_settings.parent_path() / L"Scripts");
+                        return hksr::framework::ReadNpcActionPackages(root_dir / L"ActionPackages",
+                                                                      root_dir / L"NpcActionPackages");
                     }});
         std::error_code error;
         const auto modified = std::filesystem::last_write_time(control_requests, error);
@@ -114,6 +122,16 @@ struct Extension {
     hksr::framework::ui::Overlay menu;
     void Log(const std::string& text) {
         diagnostics.Push(GetTickCount64(), GetCurrentThreadId(), text);
+    }
+    void LogStartup(const hksr::api::RuntimeDiagnostic& event) {
+        using hksr::api::RuntimeDiagnosticPhase;
+        std::ostringstream line;
+        const char* phase = event.phase == RuntimeDiagnosticPhase::Begin ? "begin" :
+                            event.phase == RuntimeDiagnosticPhase::Failed ? "failed" : "end";
+        line << "sdk-startup phase=" << phase << " scope=" << event.scope << " parent=" << event.parent
+             << " operation=" << event.operation << " elapsed_us=" << event.elapsed_us
+             << " detail=" << std::quoted(event.detail);
+        Log(line.str());
     }
     void FlushLog() {
         diagnostics.Pump([this](const auto& batch) {
@@ -159,7 +177,7 @@ void Run() {
             if (!preference.empty())
                 s.Log(preference);
         }
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
         s.ReadControlRequests();
 #endif
         if (!started) {
@@ -177,9 +195,29 @@ void Run() {
                 s.framework =
                     std::make_shared<hksr::framework::FrameworkHost>([&s](const std::string& text) { s.Log(text); });
                 s.framework->SetLayoutIo(s.layouts);
+                {
+                    std::error_code tpl_error;
+                    const auto tpl = s.root_dir / L"Assets" / L"exploration-base-controller.bundle";
+                    if (std::filesystem::is_regular_file(tpl, tpl_error) && !tpl_error) {
+                        s.framework->SetExplorationControllerTemplate(tpl.u8string());
+                        s.Log("exploration controller template=" + tpl.u8string());
+                    } else {
+                        s.Log("exploration controller template missing: " + tpl.u8string());
+                    }
+                }
                 try {
-                    auto audio = hksr::framework::ReadActorAudioCatalog(s.http_settings.parent_path() /
-                                                                        L"AudioCatalog" / L"events.json");
+                    auto library = hksr::framework::ReadNpcActionPackages(s.root_dir / L"ActionPackages",
+                                                                          s.root_dir / L"NpcActionPackages");
+                    for (const auto& notice : library->notices)
+                        s.Log("NPC action package: " + notice);
+                    for (const auto& error : library->file_errors)
+                        s.Log("NPC action package: " + error);
+                    s.framework->SetNpcActionPackages(std::move(library));
+                } catch (const std::exception& error) {
+                    s.Log("NPC action package directory: " + std::string(error.what()));
+                }
+                try {
+                    auto audio = hksr::framework::ReadActorAudioCatalog(s.root_dir / L"AudioCatalog" / L"events.json");
                     for (const auto& issue : audio.issues)
                         s.Log("actor audio catalog " + issue.location + " " + issue.event + ": " + issue.error);
                     for (const auto& issue : audio.native_cue_issues)
@@ -192,8 +230,8 @@ void Run() {
                 try {
                     auto revision = ReadInstalledCatalogRevision();
                     s.action_sources = std::make_shared<hksr::framework::ActionSourceStore>(
-                        s.http_settings.parent_path() / L"ActionCatalog" / L"sources.json",
-                        s.http_settings.parent_path() / L"Cache" / L"ActionCatalog" / L"sources.json",
+                        s.root_dir / L"ActionCatalog" / L"sources.json",
+                        s.root_dir / L"Cache" / L"ActionCatalog" / L"sources.json",
                         [&s](const auto& message) { s.Log(message); });
                     s.action_sources->Load();
                     s.framework->SetActionSources(s.action_sources, std::move(revision));
@@ -201,25 +239,25 @@ void Run() {
                     s.Log("action sources unavailable: " + std::string(e.what()));
                 }
                 auto profiles = std::make_shared<hksr::framework::PresentationProfiles>(
-                    hksr::framework::ReadPresentationProfiles(s.http_settings.parent_path() / L"PresentationProfiles"));
+                    hksr::framework::ReadPresentationProfiles(s.root_dir / L"PresentationProfiles"));
                 for (const auto& error : profiles->errors)
                     s.Log("presentation profile: " + error);
                 s.Log("presentation profiles loaded=" + std::to_string(profiles->sources.size()));
                 s.framework->SetPresentationProfiles(std::move(profiles));
                 std::shared_ptr<RuntimeClient> client = s.framework;
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
                 s.framework->EnableTaskDevelopment();
                 s.framework->SetVisualProgramProviders(hksr::research::CreateVisualProgramProviders(s.visual_inputs));
 #endif
                 try {
-                    auto programs = hksr::framework::ReadScriptLibrary(s.http_settings.parent_path() / L"Scripts");
+                    auto programs = hksr::framework::ReadScriptLibrary(s.root_dir / L"Scripts");
                     s.Log("script sources loaded=" + std::to_string(programs.sources.size()) +
                           " scripts=" + std::to_string(programs.catalogs.size()));
                     s.framework->SetVisualPrograms(std::move(programs));
                 } catch (const std::exception& e) {
                     s.Log(std::string("scripts unavailable: ") + e.what());
                 }
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
                 s.framework->SetModelObserver(
                     [](auto id, auto generation, auto domain, auto* entity, void* model, void* animator) {
                         hksr::framework::development::ObserveModel(id, generation, static_cast<int>(domain), entity,
@@ -299,24 +337,35 @@ DWORD WINAPI Bootstrap(void* module) noexcept {
         if (!length || length >= path.size())
             throw std::runtime_error("cannot resolve Framework path");
         path.resize(length);
+        s.root_dir = std::filesystem::path(path).parent_path();
         // Use .cfg so SRMI's recursive mod-INI loader cannot interpret UI settings.
-        s.menu.ConfigurePreferences(std::filesystem::path(path).parent_path() / L"ui-settings.cfg");
-        s.http_settings = std::filesystem::path(path).parent_path() / L"http-settings.cfg";
-        s.layouts = std::make_shared<hksr::framework::LayoutIo>(std::filesystem::path(path).parent_path() / L"Layouts");
-#ifdef HKSR_RESEARCH
-        s.control_requests = std::filesystem::path(path).parent_path() / L"DEVELOPMENT_COMMANDS.json";
+        s.menu.ConfigurePreferences(s.root_dir / L"ui-settings.cfg");
+        s.http_settings = s.root_dir / L"http-settings.cfg";
+        auto asset_read_log = [&s](const auto& message) { s.Log(message); };
+        s.menu.SetAssetReadLog(asset_read_log);
+        s.layouts = std::make_shared<hksr::framework::LayoutIo>(s.root_dir / L"Layouts", asset_read_log);
+#if HKSR_DEVELOPMENT
+        s.control_requests = s.root_dir / L"DEVELOPMENT_COMMANDS.json";
 #endif
-        const auto log = std::filesystem::path(path).parent_path() / L"framework-runtime.log";
+        const auto log = s.root_dir / L"framework-runtime.log";
         s.log = _wfsopen(log.c_str(), L"w", _SH_DENYNO);
-        if (!s.log)
-            throw std::runtime_error("cannot open framework-runtime.log");
         s.Log("Standalone Framework process=" + std::to_string(GetCurrentProcessId()) +
               "; waiting for SDK inputs without Present");
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
         s.Log("build=research; runtime inspection=independent DLL; development control enabled");
 #else
         s.Log("build=runtime; runtime inspection not compiled");
 #endif
+        s.Log(std::string("version=") + HKSR_FRAMEWORK_DISPLAY_VERSION +
+              "; sdk=" + hksr::api::build::sdk_display_version + " abi" +
+              std::to_string(hksr::api::build::interface_generation));
+        try {
+            s.startup_diagnostics = hksr::api::ObserveRuntimeDiagnostics(
+                [&s](const auto& event) { s.LogStartup(event); });
+            s.Log("SDK startup diagnostics subscribed");
+        } catch (const std::exception& error) {
+            s.Log(std::string("startup diagnostics unavailable: ") + error.what());
+        }
         Run();
         const auto preference = s.menu.FlushPreferences();
         if (!preference.empty())
@@ -348,6 +397,7 @@ DWORD WINAPI Bootstrap(void* module) noexcept {
         s.Log("layout drain completed=" + std::to_string(status.completed) +
               " failed=" + std::to_string(status.failed));
     }
+    s.startup_diagnostics = {};
     s.Log("Framework worker stopped");
     s.FlushLog();
     s.done = true;
@@ -363,7 +413,7 @@ extern "C" __declspec(dllexport) void __cdecl HksrFramework_RequestStop() {
 extern "C" __declspec(dllexport) unsigned __cdecl HksrFramework_WorkerStopped() {
     return State().done ? 1u : 0u;
 }
-#ifdef HKSR_RESEARCH
+#if HKSR_DEVELOPMENT
 extern "C"
     __declspec(dllexport) std::size_t __cdecl HksrFramework_ReadDevelopmentInputV1(char* output, std::size_t capacity) {
     try {

@@ -14,6 +14,7 @@
 #include <hksr/framework/presentation/playback/ReadyActions.hpp>
 #include <hksr/presentation/effects/OwnedEffectRequest.hpp>
 #include <hksr/presentation/effects/PresentationEffects.hpp>
+#include <hksr/framework/assets/NpcActionPackage.hpp>
 #include <hksr/framework/presentation/playback/ActionRetirement.hpp>
 #include <hksr/framework/presentation/scene/PresentationProfile.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
@@ -24,6 +25,7 @@
 #include <hksr/framework/presentation/reactions/ReactionPolicy.hpp>
 #include <hksr/framework/presentation/playback/AnimatorLayerWeights.hpp>
 #include <hksr/framework/presentation/audio/ActorVoice.hpp>
+#include <hksr/presentation/audio/ActorAudio.hpp>
 #include <hksr/presentation/audio/OwnedSoundRequest.hpp>
 #include <variant>
 
@@ -37,6 +39,25 @@ class ExpressionPlayer;
 // an Animator transition graph or whole skill/gameplay executor.
 class ActionPlayback {
   public:
+    void ConfigureNpcMotions(std::function<api::NpcMotionSources(void*)> read) {
+        read_npc_motions_ = std::move(read);
+        InvalidateNpcMotionSource();
+    }
+    void InvalidateNpcMotionSource() { npc_source_.reset(); npc_style_ = nullptr; }
+    void UseIndependentClips() { independent_clips_ = true; }
+    struct ClipPlaybackDriver {
+        std::function<void(void*, const std::string&, const std::string&, std::optional<bool>, std::optional<bool>, float)>
+            play;
+        std::function<api::ClipPlaybackSample(void*, double)> advance;
+        std::function<api::ClipPlaybackSample(float, bool)> blend;
+        std::function<void(float)> stop;
+    };
+    void ConfigureClipDriver(ClipPlaybackDriver driver) { clip_driver_ = std::move(driver); }
+    using ClipSoundFactory = std::function<std::unique_ptr<api::OwnedSoundRequest>(const std::string&)>;
+    void ConfigureClipCues(NpcActionTransitions transitions, ClipSoundFactory sound) {
+        clip_transitions_ = std::move(transitions);
+        clip_sound_ = std::move(sound);
+    }
     ActionPlayback(api::EntityToken owner, api::GameWorld* world, std::unique_ptr<api::ActorAnimationSession> engine,
                    std::shared_ptr<const api::PresentationEffects> effects = {},
                    const api::ComponentConfig* text = nullptr);
@@ -97,6 +118,7 @@ class ActionPlayback {
         if (presentation_enabled_ == battle)
             return;
         CancelHitEffects();
+        InvalidateNpcMotionSource();
         presentation_enabled_ = battle;
         if (!battle) {
             presentation_.LeaveDomain();
@@ -121,6 +143,18 @@ class ActionPlayback {
     // Continue cancellation during model/domain handoff; no old Animator calls.
     void ServiceEffects(const api::WorldFrame& frame);
     bool Close(const api::WorldFrame& frame);
+    struct ActiveClipProgress {
+        std::string path;
+        float normalized_time = 0.f;
+    };
+    std::optional<ActiveClipProgress> ClipProgress() const {
+        if (active_clip_path_.empty() || !active_clip_normalized_time_)
+            return std::nullopt;
+        return ActiveClipProgress{active_clip_path_, *active_clip_normalized_time_};
+    }
+    bool ActiveClipAllowsLookAt() const {
+        return !clip_cues_ || !clip_cues_->phase || clip_cues_->phase->look_at;
+    }
     const ActionPlaybackStatus& Status() const {
         return status_;
     }
@@ -128,6 +162,41 @@ class ActionPlayback {
                                      api::ManagedObjects& objects) const;
 
   private:
+    void* ClipAnimator(api::ManagedObjects&);
+    void PlayClipAction(const NpcMotion&, void* animator);
+    api::ClipPlaybackSample ApplyClipTransition(api::ClipPlaybackSample);
+    void TickClipCues(const api::ClipPlaybackSample&, api::ManagedObjects&);
+    void RetireClipCues(bool model_ended);
+    void ServiceClipSounds(const api::WorldFrame&);
+    bool independent_clips_ = false;
+    ClipPlaybackDriver clip_driver_;
+    std::string active_clip_path_;
+    std::optional<float> active_clip_normalized_time_;
+    NpcActionTransitions clip_transitions_;
+    ClipSoundFactory clip_sound_;
+    struct ClipCuePlayback {
+        std::shared_ptr<const NpcActionPackage> package;
+        NpcPackageSelection selection;
+        const NpcActionPhase* phase = nullptr;
+        std::vector<bool> fired;
+        std::uint64_t serial = 0;
+        NpcActionTransition transition;
+        std::optional<double> blend_began;
+        bool start_exited = false;
+        bool ending = false;
+    };
+    std::optional<ClipCuePlayback> clip_cues_;
+    struct ClipSoundRequest {
+        std::unique_ptr<api::OwnedSoundRequest> sound;
+        std::uint64_t serial;
+        bool successor;
+        int fade_ms; // -1 uses natural playback lifetime
+    };
+    std::vector<ClipSoundRequest> clip_sounds_;
+    std::uint64_t clip_serial_ = 0;
+    std::function<api::NpcMotionSources(void*)> read_npc_motions_;
+    std::optional<api::NpcMotionSources> npc_source_;
+    void* npc_style_ = nullptr; // borrowed identity only; resources_ retains current component
     struct ServiceScope {
         bool& active;
         explicit ServiceScope(bool& value) : active(value) {
@@ -290,6 +359,7 @@ class ActionPlayback {
         std::string path;
         std::unique_ptr<api::OwnedEffectRequest> request;
         std::uint64_t reported_completion = 0;
+        bool from_clip = false;
     };
     std::vector<EffectEntry> effects_;
     std::vector<std::shared_ptr<EffectEntry>> hit_effects_;

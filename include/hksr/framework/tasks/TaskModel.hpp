@@ -1,6 +1,6 @@
 #pragma once
-#include <hksr/framework/tasks/ContextNumbers.hpp>
-#include <hksr/framework/tasks/ContextValues.hpp>
+#include <hksr/framework/presentation/scene/ContextNumbers.hpp>
+#include <hksr/framework/presentation/scene/ContextValues.hpp>
 #include <cstdint>
 #include <map>
 #include <memory>

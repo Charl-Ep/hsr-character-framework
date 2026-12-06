@@ -40,14 +40,18 @@ HTTP 202 returns `serial` and `request_url`. Poll that URL for queued/dispatched
 | `replace_source` | `character`, `source_request` |
 | `enable` | `character`, `enabled` |
 | `playback_rate` | `character`, `rate` (`1` or `2`) |
-| `delete`, `rebuild`, `idle` | `character` |
+| `delete`, `rebuild`, `idle`, `default_state` | `character` |
 | `browse_actions`, `browse_npc_actions` | `character` |
 | `action` | `character`, `action`; `revision` for configured, ready and visual-behavior actions |
+| `expression_profile` | `character`, `pose` (`string` or `null` to reset); optional `transition` (seconds, nonnegative) |
 | `place` | `character`, `placement`; optional `relative` |
 | `look` | `character`, `mode`; target/point where required, optional `max_distance` |
+| `follow` | `character`, `mode` (`disabled`, `player`, `instance`); `target` for `instance`, optional `distances`, `use_global_policy`, `policy`, `slot_offset` |
+| `follow_policy` | `policy` (global follow policy flags) |
+| `follow_formations` | `library` (formation library object persisted to `formations.json`) |
 | `layout` | `operation`; optional `name`, `overwrite`, `scene` |
 
-Disabling removes the live entity but retains its logical instance; deleting drains resources and removes the instance. `idle` returns to the current phase's battle idle.
+Disabling removes the live entity but retains its logical instance; deleting drains resources and removes the instance. `idle` returns to the current phase's battle idle; `default_state` returns an actor to its default exploration standby state.
 
 `playback_rate` is saved with the character and survives action changes. It controls the actor clock, authored waits, timed hit expressions and future mapped sound selection. Sounds already playing continue their playback. Snapshots expose `playback_rate`.
 
@@ -63,13 +67,15 @@ Catalog `text_language` identifies the game's text language for the published na
 
 POST is not idempotent. After a lost response, inspect state before retrying. The listener retains pending receipts and 256 completed receipts; expired request URLs return 404. Listener restart clears receipt history, while application restart creates a new event stream.
 
-## Placement and gaze
+## Placement, follow and gaze
 
 Placement contains `position:{x,y,z}` and `rotation:{x,y,z,w}`. Values must be finite; quaternion norm-squared tolerance is 0.001. Relative rotations multiply on the left. Snapshot placement is saved intent; controls report observed pose and pending writes.
 
 For creation, omitted placement means origin and identity rotation. `near_player=true` takes precedence and uses the player's pose plus a world offset, defaulting to `{x:2,y:0,z:0}`. An omitted scene uses the map current at dispatch.
 
 `snap_to_ground=false` disables grounding/terrain correction while preserving animation/navigation deltas. True restores the session's original movement mode; omission preserves policy. To snap in place, submit relative zero translation, identity rotation and true. This setting does not remove colliders.
+
+Follow modes are `disabled`, `player` and `instance` (requiring `target`). `distances` configures `{stop, walk, run, sprint, teleport}` thresholds; `policy` / `follow_policy` controls `allow_teleport`, `no_teleport_in_camera`, `keep_across_scene_teleport`, `auto_snap_off_navmesh` and `avoid_target`. `follow_formations` updates the formation library saved in `formations.json`; slot assignment for followers is automatic and optional `slot_offset:{x,z}` adjusts an individual follower's local offset.
 
 Gaze modes are `automatic`, `disabled`, `player`, `instance` and `point`. Instance targets must be on the same map. `max_distance` is nonnegative; zero adds no distance limit. Out-of-range gaze stops and resumes when the target returns. Official angle/IK constraints still apply.
 
@@ -80,6 +86,8 @@ Controls expose locale-independent phases and errors. `gaze_phase=restoring` mea
 Configured actions use `{"kind":"configured","domain":"battle","state":"Skill01"}`; domain can also be `exploration`. Ready actions use the catalog's `source` and `pose`, with associated attacks provided in the same view. Both require the current catalog revision.
 
 NPC motions use `{"kind":"npc","id":"123"}` without a revision. Action completion is separate from the initial returned playback call.
+
+Installed NPC action packages use `{"kind":"npc_package","package":"package-id","key":"action-key"}`. The current owned FreeStyle source resolves the logical key to a motion ID at playback. `GET /v1/characters/{id}/tasks` includes these actions and command templates. Layouts save the package/key, then resolve again on restoration. A missing package/key or a mismatched body resource reports an action dependency error; raw NPC requests remain available.
 
 Shared reactions use `{"kind":"visual_behavior","source":"<character config>","flag":28,"recover":false}` from the `reactions` array, with the current catalog revision. False enters and holds the configured body/expression; true plays recovery and releases the expression. Identity is the character configuration plus official flag, not the animation name. Layouts save that identity and resolve it again on restoration.
 
@@ -97,11 +105,11 @@ Task replies and snapshots expose current/pending execution, preparation errors,
 
 Independent input operations use `task_select` and preserve the current action. `pending_inputs` reports their queue length; `input` reports the latest dispatched task, intent, execution and error. These fields publish through SSE. Saved layouts retain the resulting contexts.
 
-Entries with `backend: "setting"` expose `setting_contexts`. Submit their command with `inputs.enabled` to enter or withdraw the setting while current playback continues. Input descriptors marked `diagnostic` belong to the development condition view and remain writable through the API.
+Entries with `backend: "setting"` expose `setting_contexts`. Submit their command with `inputs.enabled` to enter or withdraw the setting while current playback continues. Input descriptors marked `diagnostic` expose advanced condition flags that remain writable through the API.
 
 ## Map layouts
 
-The working layout is saved in `Layouts/map-<escaped-key>/current.json`; named snapshots use `snapshots/layout-<name>.json`. Layouts retain official sources, placement, enable state, gaze, selected actions or tasks, and reconstructable presentation contexts. Restored actions and tasks start from the beginning.
+The working layout is saved in `Layouts/map-<escaped-key>/current.json`; named snapshots use `snapshots/layout-<name>.json`. Layouts retain official sources or file-backed package locators, placement, enable state, gaze, selected actions or tasks, requested expression selection, and reconstructable presentation contexts. Restored actions and tasks start from the beginning. Package locators reload the current manifest/assets on the worker; they are not content snapshots. Missing critical files prevent replacement and preserve existing actors/files; optional action/expression errors retain the requested keys without blocking model creation.
 
 `layout` operations:
 
@@ -120,7 +128,7 @@ Layout replies have operation 0. Read `runtime.layouts.maps[scene]`: command, op
 
 State capture and background writes each run at a 250 ms cadence. Unchanged values are not rewritten. Write failures remain visible until an explicit retry. Failed initial restoration preserves the file; a successful explicit save accepts the current arrangement and resumes automatic writes. `keep_current` can also accept an empty layout.
 
-Instance gaze, task and visual-context targets are remapped on restoration. Cross-map targets, external packages and independent development animation layers are not supported by layout persistence.
+Instance gaze, follow, task and visual-context targets are remapped on restoration. Cross-map targets and in-memory packages without a file locator are not supported by layout persistence.
 
 ## Queries and events
 
@@ -129,6 +137,7 @@ Instance gaze, task and visual-context targets are remapped on restoration. Cros
 | `GET /v1/snapshot` | Current snapshot and atomic event cursor |
 | `GET /v1/catalog` | Official rows and source preparations |
 | `GET /v1/characters/{id}/actions` | Configured, ready/follow-up, reactions, programs and queried NPC actions |
+| `GET /v1/characters/{id}/tasks` | Unified character task/action directory with executable command templates |
 | `GET /v1/requests/{serial}` | Dispatch receipt |
 | `GET /v1/events` | SSE stream |
 

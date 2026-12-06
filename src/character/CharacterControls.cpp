@@ -12,6 +12,9 @@ api::ControlReceipt CharacterControls::Place(api::Position3 p, api::Rotation4 q,
     RefreshStatus();
     return receipt;
 }
+void CharacterControls::SetFacing(api::Rotation4 rotation) {
+    session_->SetFacing(rotation);
+}
 api::ControlReceipt CharacterControls::Look(LookIntent intent) {
     api::GazeMode mode = api::GazeMode::Automatic;
     switch (intent.mode) {
@@ -31,6 +34,9 @@ api::ControlReceipt CharacterControls::Look(LookIntent intent) {
     auto receipt = session_->Look({mode, intent.point, intent.max_distance});
     status_.look = intent;
     return receipt;
+}
+void CharacterControls::OfferAutoGaze(api::GameEntity* target, api::AutoGazeSource source) {
+    session_->OfferAutoGaze(target, source);
 }
 void CharacterControls::Service(const api::WorldFrame& frame, AppearanceServices s, api::GameEntity* target,
                                 bool ready) {

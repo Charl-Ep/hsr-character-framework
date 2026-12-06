@@ -3,16 +3,17 @@
 #include "../support/ModelInputDeclarations.hpp"
 #include <hksr/model/ModelAccess.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
-#include <hksr/presentation/PresentationBindings.hpp>
+#include <hksr/bindings/PresentationBindings.hpp>
 #include <hksr/model/ModelProfileInputs.hpp>
 #include <hksr/model/ModelProfileRequest.hpp>
-#include <hksr/framework/presentation/model/ModelActionHandoff.hpp>
+#include <hksr/framework/character/ModelActionHandoff.hpp>
 #include <hksr/framework/catalog/SourceCatalog.hpp>
 #include <hksr/framework/character/CharacterSession.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramBindings.hpp>
 #include <hksr/framework/character/SceneCharacters.hpp>
 #include <hksr/framework/layout/SceneLayout.hpp>
 #include <hksr/framework/host/FrameworkHost.hpp>
+#include <hksr/framework/application/CharacterTasks.hpp>
 #include <Windows.h>
 #include <algorithm>
 #include <cstddef>
@@ -92,6 +93,8 @@ int gaze_controller_type, gaze_driver_type, gaze_type, gaze_component, gaze_head
 Value gaze_components;
 bool gaze_enabled = false, gaze_active = false, gaze_automatic = true, gaze_fading = false;
 int gaze_follow_calls = 0;
+int auto_gaze_adds = 0, auto_gaze_removes = 0, auto_gaze_source = 0;
+void* auto_gaze_target = nullptr;
 void* current_event_component = nullptr;
 bool controller_installed = false;
 void* current_path = &baseline_path;
@@ -436,6 +439,19 @@ __declspec(noinline) void TestGazeHandoff(const api::WorldFrame& frame, const ap
     controls.actor_control.set_behaviour_enabled = M(+[](void*, bool enabled, void*) { gaze_enabled = enabled; });
     controls.actor_control.look_enabled = M(+[](void*, void*) { return gaze_automatic; });
     controls.actor_control.set_look_enabled = M(+[](void*, bool enabled, void*) { gaze_automatic = enabled; });
+    controls.actor_control.add_look_candidate = M(+[](void*, void* target, std::int32_t source, void*, void*) {
+        ++auto_gaze_adds;
+        auto_gaze_target = target;
+        auto_gaze_source = source;
+    });
+    controls.actor_control.remove_look_candidate = M(+[](void*, void* target, std::int32_t source, bool immediate, void*) {
+        Check(immediate);
+        ++auto_gaze_removes;
+        if (auto_gaze_target == target && auto_gaze_source == source) {
+            auto_gaze_target = nullptr;
+            auto_gaze_source = 0;
+        }
+    });
     controls.arrays.length = M(+[](Value* value, void*) { return static_cast<int>(value->items.size()); });
     controls.arrays.get = M(+[](Value* value, int index, void*) -> void* { return value->items.at(index); });
     gaze_components.items = {&gaze_component};
@@ -553,7 +569,7 @@ __declspec(noinline) void TestGazeHandoff(const api::WorldFrame& frame, const ap
     registry.Shutdown();
     registry.Service(current, address, with_gaze, types);
     Check(registry.Closed() && roots.empty() && !gaze_enabled && gaze_automatic);
-    Check(managed.gaze_driver.has_value());
+    Check(managed.gaze_driver == TestManagedClass{"", "PKBOEALAKCM"});
     bool second_driver_rejected = false;
     try {
         managed.ManagedType("Fixture", "AnotherDriver");
@@ -561,6 +577,282 @@ __declspec(noinline) void TestGazeHandoff(const api::WorldFrame& frame, const ap
         second_driver_rejected = true;
     }
     Check(second_driver_rejected);
+
+    framework::SceneCharacters local(session_services,
+                                      [&](auto& session, const auto&, const auto&) { session.Create(create); });
+    local.ConfigureControls(control_context.Controls(), control_context.Player());
+    api::Position3 player_placement{1, 0, 0};
+    local.ConfigureLocalInteraction([&](const auto&) {
+        api::PlacementSnapshot pose;
+        pose.ready = true;
+        pose.position = player_placement;
+        return pose;
+    }, {}, {});
+    framework::CharacterPlan local_plan;
+    local_plan.package = package;
+    local_plan.package.local_interaction = std::make_shared<const framework::LocalInteraction>(
+        framework::ParseLocalInteraction(R"({
+            "enter_distance": 2, "exit_distance": 3, "start": "hello",
+            "enter": {"event": "entered"}, "exit": {"event": "left"},
+            "events": {"entered": {}, "left": {}},
+            "dialogue": {"hello": {"text": "Hello", "choices": [
+                {"label": "Remember", "set_flag": "seen", "next": "hello"},
+                {"label": "Leave", "requires_flag": "seen"}]}}
+        })"));
+    const auto local_id = local.Add(address.key, std::move(local_plan));
+    const auto tick_local = [&] {
+        ++current.sequence;
+        local.Service(current, address, with_gaze, types);
+    };
+    for (unsigned i = 0; i < 4; ++i)
+        tick_local();
+    auto view = local.Status(local_id).interaction.value();
+    Check(view.nearby && view.last_event == "entered");
+    const auto local_creation = local.Status(local_id).creations;
+    local.ChooseInteraction(local_id, local_creation, view.revision, {}, false, current);
+    view = local.Status(local_id).interaction.value();
+    Check(view.conversation && view.choices.size() == 1);
+    local.ChooseInteraction(local_id, local_creation, view.revision, 0, false, current);
+    const auto revised = local.Status(local_id).interaction.value();
+    Check(revised.revision != view.revision && revised.choices.size() == 2);
+    player_placement.x = 2.5f;
+    tick_local();
+    Check(local.Status(local_id).interaction->conversation);
+    player_placement.x = 3.5f;
+    tick_local();
+    view = local.Status(local_id).interaction.value();
+    Check(!view.nearby && !view.conversation && view.last_event == "left");
+    local.Delete(local_id);
+    tick_local();
+    tick_local();
+    Check(local.Ids().empty() && roots.empty());
+
+    // B1 External characters receive automatic proximity gaze (3.0 m / 3.4 m hysteresis)
+    // via native selector candidates; explicit look_at_player=false opts out outside dialog,
+    // and official MapNpc instances are left untouched.
+    auto_gaze_adds = auto_gaze_removes = auto_gaze_source = 0;
+    auto_gaze_target = nullptr;
+    struct MockClips {
+        bool playing = false;
+        std::string start_path, loop_path;
+        bool start_active = false;
+        double start_time = 0.0;
+    } mock_clips;
+    auto gaze_services = session_services;
+    gaze_services.handoff.clip_driver.play = [&](void*, const std::string& start, const std::string& loop,
+                                                 std::optional<bool>, std::optional<bool>, float) {
+        mock_clips.playing = true;
+        mock_clips.start_path = start;
+        mock_clips.loop_path = loop;
+        mock_clips.start_active = true;
+        mock_clips.start_time = 0.0;
+    };
+    gaze_services.handoff.clip_driver.advance = [&](void*, double) {
+        api::ClipPlaybackSample s;
+        if (!mock_clips.playing)
+            return s;
+        s.available = true;
+        s.start_active = mock_clips.start_active;
+        s.has_successor = !mock_clips.loop_path.empty();
+        s.loop_active = s.has_successor && !mock_clips.start_active;
+        s.start_time = mock_clips.start_time;
+        return s;
+    };
+    gaze_services.handoff.clip_driver.blend = [&](float, bool retire_start) {
+        if (retire_start)
+            mock_clips.start_active = false;
+        api::ClipPlaybackSample s;
+        s.available = mock_clips.playing;
+        s.start_active = mock_clips.start_active;
+        s.has_successor = !mock_clips.loop_path.empty();
+        s.loop_active = s.has_successor;
+        s.start_time = mock_clips.start_time;
+        return s;
+    };
+    gaze_services.handoff.clip_driver.stop = [&](float) { mock_clips.playing = false; };
+    framework::SceneCharacters gaze_policy(gaze_services,
+                                           [&](auto& session, const auto&, const auto&) { session.Create(create); });
+    gaze_policy.ConfigureControls(control_context.Controls(), control_context.Player());
+    gaze_policy.ConfigureLocalInteraction([&](const auto&) {
+        api::PlacementSnapshot pose;
+        pose.ready = true;
+        pose.position = player_placement;
+        return pose;
+    }, {}, {});
+    const auto tick_gaze = [&] {
+        ++current.sequence;
+        gaze_policy.Service(current, address, with_gaze, types);
+    };
+    framework::CharacterPlan ext_plan;
+    ext_plan.package = package;
+    ext_plan.package.source = framework::SourceKind::External;
+    ext_plan.package.carrier = framework::CarrierKind::Exploration;
+    ext_plan.package.appearance = framework::Appearance{};
+    ext_plan.package.direct_visual = framework::DirectVisualSource{};
+    ext_plan.payload = std::make_shared<framework::ModelAssetInput>();
+    player_placement = {4.0f, 0, 0};
+    const auto ext_id = gaze_policy.Add(address.key, ext_plan);
+    for (unsigned i = 0; i < 4; ++i)
+        tick_gaze();
+    Check(auto_gaze_adds == 0 && !auto_gaze_target);
+    player_placement.x = 2.8f;
+    tick_gaze();
+    Check(auto_gaze_adds == 1 && auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    player_placement.x = 3.2f; // within 3.4 m exit hysteresis
+    tick_gaze();
+    Check(auto_gaze_adds == 1 && auto_gaze_removes == 0 && auto_gaze_target == entity_ptr);
+    player_placement.x = 3.6f; // beyond 3.4 m exit hysteresis
+    tick_gaze();
+    Check(auto_gaze_removes == 1 && !auto_gaze_target);
+    gaze_policy.Delete(ext_id);
+    tick_gaze();
+    tick_gaze();
+    Check(gaze_policy.Ids().empty());
+
+    // Action-level look_at gating (Plan 1 + Option A) with character-bundled local_actions:
+    // look_at=false suppresses automatic proximity gaze without blocking manual gaze;
+    // switching to look_at=true or returning to StandBy restores automatic proximity gaze.
+    auto_gaze_adds = auto_gaze_removes = auto_gaze_source = 0;
+    auto_gaze_target = nullptr;
+    auto bundled_actions = std::make_shared<framework::NpcActionPackage>(framework::ParseNpcActionPackage(R"({
+        "format": "hksr.npc-action-package",
+        "schema": 1,
+        "id": "ext-bundled",
+        "display_name": "Bundled",
+        "actions": {
+            "think": {
+                "indexed_name": "Think01BS",
+                "look_at": false,
+                "expected_body": {"start_path": "Think01BS.fbx", "loop_path": "Think01Loop.fbx"}
+            },
+            "talk": {
+                "indexed_name": "Talk01BS",
+                "look_at": true,
+                "expected_body": {"start_path": "Talk01BS.fbx", "loop_path": "Talk01Loop.fbx"}
+            },
+            "attack1": {
+                "indexed_name": "Attack1",
+                "look_at": false,
+                "expected_body": {"start_path": "Attack1.fbx", "loop_path": "Avatar_Girl_Adv_Ani_StandBy.fbx"}
+            }
+        }
+    })"));
+    framework::CharacterPlan action_gaze_plan = ext_plan;
+    action_gaze_plan.package.actions_file = "actions/npc-actions.json";
+    action_gaze_plan.local_actions = bundled_actions;
+    player_placement.x = 1.0f;
+    const auto ag_id = gaze_policy.Add(address.key, action_gaze_plan);
+    for (unsigned i = 0; i < 4; ++i)
+        tick_gaze();
+    Check(auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    framework::NpcMotion think_req;
+    think_req.package = framework::NpcPackageSelection{"ext-bundled", "think"};
+    gaze_policy.Select(ag_id, {Domain::Exploration, think_req});
+    tick_gaze();
+    tick_gaze();
+    Check(!auto_gaze_target);
+    // Option A: explicit manual gaze still applies while a look_at=false action is active.
+    gaze_policy.Look(ag_id, {framework::LookMode::Player, 0, {}, 0});
+    tick_gaze();
+    Check(gaze_enabled && !gaze_automatic);
+    gaze_policy.Look(ag_id, {framework::LookMode::Automatic, 0, {}, 0});
+    tick_gaze();
+    Check(!auto_gaze_target);
+    // Switching to look_at=true restores automatic proximity gaze.
+    framework::NpcMotion talk_req;
+    talk_req.package = framework::NpcPackageSelection{"ext-bundled", "talk"};
+    gaze_policy.Select(ag_id, {Domain::Exploration, talk_req});
+    tick_gaze();
+    tick_gaze();
+    Check(auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    // Back to look_at=false suppresses again; ReturnToDefaultState restores auto-gaze.
+    gaze_policy.Select(ag_id, {Domain::Exploration, think_req});
+    tick_gaze();
+    tick_gaze();
+    Check(!auto_gaze_target);
+    gaze_policy.ReturnToDefaultState(ag_id);
+    tick_gaze();
+    tick_gaze();
+    Check(auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    // One-shot attack1 (look_at=false -> StandBy): suppresses auto-gaze during start clip,
+    // then automatically restores auto-gaze once start finishes into StandBy.
+    framework::NpcMotion attack_req;
+    attack_req.package = framework::NpcPackageSelection{"ext-bundled", "attack1"};
+    gaze_policy.Select(ag_id, {Domain::Exploration, attack_req});
+    tick_gaze();
+    tick_gaze();
+    Check(mock_clips.playing && mock_clips.start_path == "Attack1.fbx" && !auto_gaze_target);
+    mock_clips.start_active = false;
+    tick_gaze();
+    Check(!mock_clips.playing && auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    gaze_policy.Delete(ag_id);
+    tick_gaze();
+    tick_gaze();
+    Check(gaze_policy.Ids().empty());
+
+    auto_gaze_adds = auto_gaze_removes = auto_gaze_source = 0;
+    auto_gaze_target = nullptr;
+    framework::CharacterPlan opt_out_plan = ext_plan;
+    opt_out_plan.package.local_interaction = std::make_shared<const framework::LocalInteraction>(
+        framework::ParseLocalInteraction(R"({
+            "enter_distance": 2, "exit_distance": 3, "look_at_player": false, "start": "hi",
+            "dialogue": {"hi": {"text": "Hi", "choices": [{"label": "Bye"}]}}
+        })"));
+    player_placement.x = 1.0f;
+    const auto opt_id = gaze_policy.Add(address.key, opt_out_plan);
+    for (unsigned i = 0; i < 4; ++i)
+        tick_gaze();
+    Check(auto_gaze_adds == 0 && !auto_gaze_target);
+    const auto opt_view = gaze_policy.Status(opt_id).interaction.value();
+    gaze_policy.ChooseInteraction(opt_id, gaze_policy.Status(opt_id).creations, opt_view.revision, {}, false, current);
+    tick_gaze();
+    // Explicit look_at_player=false opts out of automatic gaze even during conversation.
+    Check(auto_gaze_adds == 0 && !auto_gaze_target);
+    gaze_policy.Delete(opt_id);
+    tick_gaze();
+    tick_gaze();
+
+    auto_gaze_adds = auto_gaze_removes = auto_gaze_source = 0;
+    auto_gaze_target = nullptr;
+    framework::CharacterPlan dialog_plan = ext_plan;
+    dialog_plan.package.local_interaction = std::make_shared<const framework::LocalInteraction>(
+        framework::ParseLocalInteraction(R"({
+            "start": "hi",
+            "dialogue": {"hi": {"text": "Hi", "choices": [{"label": "Bye"}]}}
+        })"));
+    player_placement.x = 2.8f; // nameplate/dialogue without explicit distances keeps 3.0 m / 3.4 m auto-gaze radius
+    const auto dlg_id = gaze_policy.Add(address.key, dialog_plan);
+    for (unsigned i = 0; i < 4; ++i)
+        tick_gaze();
+    Check(auto_gaze_adds == 1 && auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    player_placement.x = 1.0f;
+    tick_gaze();
+    const auto dlg_open = gaze_policy.Status(dlg_id).interaction.value();
+    gaze_policy.ChooseInteraction(dlg_id, gaze_policy.Status(dlg_id).creations, dlg_open.revision, {}, false, current);
+    tick_gaze();
+    Check(auto_gaze_target == entity_ptr && auto_gaze_source == 3);
+    const auto dlg_close = gaze_policy.Status(dlg_id).interaction.value();
+    gaze_policy.ChooseInteraction(dlg_id, gaze_policy.Status(dlg_id).creations, dlg_close.revision, {}, true, current);
+    tick_gaze();
+    Check(auto_gaze_target == entity_ptr && auto_gaze_source == 1);
+    gaze_policy.Delete(dlg_id);
+    tick_gaze();
+    tick_gaze();
+
+    auto_gaze_adds = auto_gaze_removes = auto_gaze_source = 0;
+    auto_gaze_target = nullptr;
+    framework::CharacterPlan npc_plan;
+    npc_plan.package = package;
+    npc_plan.package.source = framework::SourceKind::Official;
+    player_placement.x = 1.0f;
+    const auto npc_id = gaze_policy.Add(address.key, npc_plan);
+    for (unsigned i = 0; i < 4; ++i)
+        tick_gaze();
+    Check(auto_gaze_adds == 0 && !auto_gaze_target);
+    gaze_policy.Delete(npc_id);
+    tick_gaze();
+    tick_gaze();
+    Check(gaze_policy.Ids().empty() && roots.empty());
 }
 void TestModelProfileInputs() {
     TestSection([] {
@@ -1038,7 +1330,7 @@ void TestModelProfileInputs() {
         return std::make_unique<api::EntityCreationSession>(api::EntityOwner{}, M(Create), entity_methods, references);
     };
     framework::CharacterMethods character_methods{
-        create_npc, TestModelServices(references, {}, {}, entity_methods, api::ModelAccess(model_methods))};
+        create_npc, TestAppearanceProviders(references, {}, {}, entity_methods, api::ModelAccess(model_methods))};
     framework::CharacterPackage package;
     package.id = "test.npc";
     api::NpcCreateInput create{world_ptr, reinterpret_cast<api::EntityManager*>(&npc_manager),
@@ -1445,6 +1737,7 @@ void TestModelProfileInputs() {
                 framework::VisualProgramServices callbacks;
                 callbacks.character = bindings.character;
                 callbacks.task_contexts = bindings.task_contexts;
+            callbacks.participant_watcher = bindings.participant_watcher;
                 callbacks.effects = std::make_shared<api::PresentationEffects>(
                     api::EffectRequestServices{{}, api::EffectAccess({}), {}, {}, {}});
                 callbacks.create = [](auto&, const auto&, const auto&) -> framework::VisualEffectId {
@@ -1486,7 +1779,7 @@ void TestModelProfileInputs() {
                                                framework::TaskSelection{{"owned", "play"}}};
             const auto before = battle_plays;
             framework::ApplicationService application;
-            framework::ApplicationCoordinator coordinator(application, registry, nullptr, {}, {});
+            framework::ApplicationCoordinator coordinator(application, registry, nullptr, {});
             application.Post(framework::ControlCharacterTask{id, epoch, select});
             auto batch = application.TakeCommands(false);
             Check(batch.size() == 1 && battle_plays == before);
@@ -2478,6 +2771,13 @@ void TestModelProfileInputs() {
         bindings.placement.position = M(+[](void*, api::Position3* out, void*) { *out = {10, 20, 30}; });
         bindings.placement.rotation = M(+[](void*, api::Rotation4* out, void*) { *out = {0, 1, 0, 0}; });
         framework::FrameworkHost host;
+        auto npc_library = std::make_shared<framework::NpcActionLibrary>();
+        auto npc_package = std::make_shared<const framework::NpcActionPackage>(framework::ParseNpcActionPackage(R"({
+            "format":"hksr.npc-action-package","schema":1,"id":"test.npc","display_name":"Test actions",
+            "provider":"owned-npc-freestyle","actions":{"wave":{"indexed_name":"Wave",
+            "expected_body":{"start_path":"Common/Wave.fbx","loop_path":""}}}})"));
+        npc_library->packages.emplace(npc_package->id, npc_package);
+        host.SetNpcActionPackages(npc_library);
         int catalog_reads = 0, motion_reads = 0;
         framework::CatalogReaders catalog;
         catalog.characters = [&] {
@@ -2501,11 +2801,18 @@ void TestModelProfileInputs() {
             api::NpcMotionSources out;
             api::NpcMotionRow row;
             row.id = 18;
+            row.indexed_name = "Wave";
+            row.name = {true, "Wave", {}};
+            row.start_path = {true, "Common/Wave.fbx", {}};
+            row.loop_path = {true, "", {}};
+            row.source_character = {true, "SharedCharacter", {}};
+            out.index.character = "OwnedCharacter";
+            out.index.motions.rows.push_back(row);
             out.motions.push_back(row);
             return out;
         };
         host.Prepare(
-            objects, bindings, {true, true, false},
+            objects, std::make_unique<api::PresentationContext>(objects, bindings),
             [&](auto& session, const auto&, const auto& placement) {
                 Check(placement.placement.position.x == 12 && placement.placement.position.y == 20 &&
                       placement.placement.position.z == 30 && placement.placement.rotation.y == 1);
@@ -2567,6 +2874,52 @@ void TestModelProfileInputs() {
         host.Frame(current, false);
         Check(host.Application().TakeReplies()[0].accepted && motion_reads == 1 &&
               host.Application().Snapshot().npc_actions.at(1)->source.motions[0].id == 18);
+        // Real queue/registry/session/handoff/playback chain from the shared UI directory.
+        const auto package_entries = framework::CharacterTasks(host.Application().Snapshot(), 1);
+        const auto package_entry = std::find_if(package_entries.begin(), package_entries.end(), [](const auto& entry) {
+            const auto* select = std::get_if<framework::SelectCharacterAction>(&entry.command);
+            const auto* npc = select ? std::get_if<framework::NpcMotion>(&select->action.request) : nullptr;
+            return npc && npc->package && npc->package->package_id == "test.npc";
+        });
+        Check(package_entry != package_entries.end());
+        const auto before_package = npc_plays;
+        host.Application().Post(package_entry->command);
+        host.Frame(current, false);
+        Check(host.Application().TakeReplies()[0].accepted && npc_plays == before_package + 1 && motion_reads == 2);
+        Check(host.Application().Snapshot().characters[0].playback->last->resolved_npc_motion == 18);
+        host.Application().Post(package_entry->command);
+        host.Frame(current, false);
+        Check(host.Application().TakeReplies()[0].accepted && npc_plays == before_package + 2 && motion_reads == 2);
+        framework::SceneLayout logical_layout;
+        logical_layout.scene = "map";
+        framework::SavedCharacter saved;
+        saved.key = 1;
+        saved.source = framework::BrowseNpc{77};
+        saved.action = std::get<framework::NpcMotion>(
+            std::get<framework::SelectCharacterAction>(package_entry->command).action.request);
+        logical_layout.characters.push_back(saved);
+        const auto restored_layout = framework::DecodeSceneLayout(framework::EncodeSceneLayout(logical_layout));
+        const auto restored_action = framework::RestoreLayoutAction(restored_layout.characters[0].action, {});
+        Check(std::get<framework::NpcMotion>(restored_action->request).package->action_key == "wave");
+        host.Application().Post(framework::PublishNpcActionPackages{std::make_shared<const framework::NpcActionLibrary>()});
+        host.Frame(current, false);
+        Check(host.Application().TakeReplies()[0].npc_action_packages_revision && npc_plays == before_package + 2);
+        host.Application().Post(framework::SelectCharacterAction{1, *restored_action});
+        host.Frame(current, false);
+        Check(host.Application().TakeReplies()[0].accepted && npc_plays == before_package + 2 &&
+              host.Application().Snapshot().characters[0].action->phase == framework::ActionIntentPhase::Failed);
+        host.Application().Post(framework::PublishNpcActionPackages{npc_library});
+        host.Frame(current, false);
+        host.Application().TakeReplies();
+        host.Application().Post(framework::SelectCharacterAction{1, *restored_action});
+        host.Frame(current, false);
+        Check(host.Application().TakeReplies()[0].accepted && npc_plays == before_package + 3 && motion_reads == 2);
+        host.Application().Post(framework::RequestCatalog{true});
+        host.Frame(current, false);
+        host.Application().TakeReplies();
+        host.Application().Post(package_entry->command);
+        host.Frame(current, false);
+        Check(host.Application().TakeReplies()[0].accepted && motion_reads == 3 && npc_plays == before_package + 4);
         host.Application().Post(framework::PrepareSource{framework::BrowseNpc{77}});
         host.Application().Post(framework::ReleaseSource{selection});
         host.Application().Post(framework::AddPreparedCharacter{selection, "", {}, {}, {}, {}});
@@ -2714,13 +3067,17 @@ void TestModelProfileInputs() {
             rejected = true;
         }
         Check(rejected);
-        // Missing entity notifications are a concrete ownership dependency,
-        // but no optional event/texture capability was needed by the test above.
+        // Creation failure is reported by the session, not a global host-construction gate.
         framework::FrameworkHost missing;
-        missing.Prepare(objects, bindings, {}, [&](auto&, const auto&, const auto&) { Check(false); });
-        missing.Application().Post(framework::AddCharacter{plan, "saved", {}, {}});
+        missing.Prepare(objects, std::make_unique<api::PresentationContext>(objects, bindings), [&](auto&, const auto&, const auto&) { throw std::runtime_error("fixture creation unavailable"); });
         missing.Frame(current, false);
-        Check(!missing.Application().TakeReplies()[0].accepted && missing.Application().Snapshot().characters.empty());
+        const auto available_scene = missing.Application().Snapshot().scene;
+        Check(bool(available_scene));
+        missing.Application().Post(framework::AddCharacter{plan, available_scene->key, {}, {}});
+        missing.Frame(current, false);
+        Check(missing.Application().TakeReplies()[0].accepted);
+        Check(missing.Application().Snapshot().characters.size() == 1 &&
+              !missing.Application().Snapshot().characters[0].creation_error.empty());
         Check(missing.Frame(current, true) && roots.empty());
         std::cout
             << "Framework host integration passed: UI value queue, official map getters, session "

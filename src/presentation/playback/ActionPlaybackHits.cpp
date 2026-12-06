@@ -1,6 +1,5 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
 #include <hksr/model/ModelAccess.hpp>
-#include <hksr/framework/catalog/VisualActionCatalog.hpp>
 #include <cmath>
 #include <stdexcept>
 
@@ -138,15 +137,15 @@ HitResolution ActionPlayback::ResolveIncomingHit(const HitInput& input, const ap
     receiver.force_heavy = control.force_heavy;
     receiver.resilience = control.resilience ? control.resilience : Optional(character.resilience);
     receiver.repeat_occur_at = Optional(character.repeat_occur_at);
-    const auto kind = entities_.Type(owner_.entity);
+    const auto kind = entities_.Kind(owner_.entity);
     if (!live())
         return {};
-    // ca12320 uses a multiplier only for Avatar/Monster; independent story
-    // actors retain the native other-entity multiplier of one.
-    receiver.entity_weight = !kind.read.returned ? std::nullopt
-                             : kind.value == 1   ? Optional(catalog->weights->avatar_weight)
-                             : kind.value == 2   ? Optional(catalog->weights->monster_weight)
-                                                 : std::optional<float>(1.f);
+    // Only Avatar/Monster use explicit multipliers; independent story actors
+    // retain the native other-entity multiplier of one.
+    receiver.entity_weight = !kind.read.returned                      ? std::nullopt
+                             : kind.value == api::EntityKind::Avatar  ? Optional(catalog->weights->avatar_weight)
+                             : kind.value == api::EntityKind::Monster ? Optional(catalog->weights->monster_weight)
+                                                                      : std::optional<float>(1.f);
     const auto motion = resources_.Component(api::AnimationComponent::Motion, objects);
     if (!live())
         return {};
@@ -208,7 +207,7 @@ HitResolution ActionPlayback::ResolveIncomingHit(const HitInput& input, const ap
     if (!visual || Value(visual->expression, "visual expression").empty())
         names.expression = Value(catalog->animations->hit_expression, "hit expression");
     names.expression_transition = .2f;
-    names.blink_source = 2; // qualified ca108f0 / OnHit blink source
+    names.blink_source = api::BlinkSourceId(api::BlinkSource::Hit);
     // OnHit's additive submit uses normalized transition zero. Direction-based
     // start offsets and the body request's logical track remain separate work.
     auto command = BuildHitCommand(decision, names);
@@ -247,12 +246,12 @@ std::optional<HitReturn> ActionPlayback::ResolveHitReturn(bool body, const api::
     auto live = [&] { return !Ended() && !status_.closing && revision == intent_revision_ && OwnFrame(frame); };
     // ca108f0 restores from today's source/phase, not the expression captured
     // when the hit began. These shared caches do not enumerate action menus.
-    const auto alive = entities_.AliveState(owner_.entity);
+    const auto alive = entities_.Alive(owner_.entity);
     if (!live())
         return {};
     if (!alive.read.returned)
         throw std::runtime_error("receiver return alive state unread");
-    if (alive.value != 1)
+    if (alive.value != api::EntityAliveState::Alive)
         return {};
     const auto control = hit_control_(false);
     const auto phase = program_ ? program_->CurrentPhase() : nullptr;

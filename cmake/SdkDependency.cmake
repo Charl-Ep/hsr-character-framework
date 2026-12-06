@@ -17,6 +17,7 @@ unset(HksrApi_DIR)
 if(HKSR_SDK_ROOT)
     find_package(HksrApi ${SDK_VERSION} CONFIG REQUIRED COMPONENTS abi${SDK_INTERFACE}
         PATHS "${HKSR_SDK_ROOT}" NO_DEFAULT_PATH)
+    set(HKSR_SDK_PACKAGE_ROOT "${HKSR_SDK_ROOT}")
 else()
     set(ARCHIVE_NAME "HksrApi-${SDK_VERSION}-win64-msvc${MSVC_TOOLSET_VERSION}-Release.zip")
     if(HKSR_SDK_ARCHIVE)
@@ -55,5 +56,10 @@ else()
     endif()
     find_package(HksrApi ${SDK_VERSION} EXACT CONFIG REQUIRED COMPONENTS abi${SDK_INTERFACE}
         PATHS "${hksr_sdk_SOURCE_DIR}" NO_DEFAULT_PATH)
+    set(HKSR_SDK_PACKAGE_ROOT "${hksr_sdk_SOURCE_DIR}")
+endif()
+if(BUILD_TESTING)
+    find_package(HksrApiNative ${SDK_VERSION} EXACT CONFIG REQUIRED
+        PATHS "${HKSR_SDK_PACKAGE_ROOT}" NO_DEFAULT_PATH)
 endif()
 message(STATUS "SDK ${HksrApi_VERSION}, interface ${HksrApi_INTERFACE_GENERATION}: ${HksrApi_DIR}")

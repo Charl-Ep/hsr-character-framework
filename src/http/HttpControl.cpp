@@ -486,6 +486,9 @@ void HttpControl::Start(const HttpSettings& settings) {
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lock(state->status_mutex);
             state->failure = e.what();
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(state->status_mutex);
+            state->failure = "unknown HTTP listener failure";
         }
         state->finished = true;
     });

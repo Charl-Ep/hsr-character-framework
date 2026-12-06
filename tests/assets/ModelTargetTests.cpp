@@ -142,7 +142,7 @@ void TestModelTargets() {
     input.manifest.meshes = {a, b};
     input.shapes = framework::ShapeData::MatchingTemplate;
     {
-        framework::ModelTargets target(*TestModelServices(refs));
+        framework::ModelTargets target(*TestAppearanceProviders(refs).objects);
         auto found = target.Discover(objects, scene, arrays, renderers, input, &art, &source);
         Check(found.result.complete && found.targets.size() == 2 && found.art_transform == &transform &&
               enumerations == 2);
@@ -151,7 +151,7 @@ void TestModelTargets() {
         Check(!handles.empty() && target.Close().complete && handles.empty());
     }
     {
-        framework::ModelTargets target(*TestModelServices(refs));
+        framework::ModelTargets target(*TestAppearanceProviders(refs).objects);
         auto fresh = input;
         fresh.shapes = framework::ShapeData::None;
         const auto before = mesh_reads, scans = enumerations;
@@ -159,7 +159,18 @@ void TestModelTargets() {
         Check(mesh_reads == before && enumerations == scans + 1 && target.Close().complete && handles.empty());
     }
     {
-        framework::ModelTargets target(*TestModelServices(refs));
+        framework::ModelTargets target(*TestAppearanceProviders(refs).objects);
+        auto face_only = input;
+        face_only.manifest.meshes.clear();
+        face_only.manifest.material_only_roles = {{hair.name, {0}}};
+        const auto before = mesh_reads;
+        const auto found = target.Discover(objects, scene, arrays, renderers, face_only, &art, &source);
+        Check(found.result.complete && found.targets.size() == 1 && !found.targets[0].template_mesh &&
+              found.targets[0].instance_materials == &materials && mesh_reads == before);
+        Check(target.Close().complete && handles.empty());
+    }
+    {
+        framework::ModelTargets target(*TestAppearanceProviders(refs).objects);
         Node duplicate = body;
         art.children.push_back(&duplicate);
         source.children.pop_back();
@@ -170,7 +181,7 @@ void TestModelTargets() {
         source.children.push_back(&source_hair);
     }
     {
-        framework::ModelTargets target(*TestModelServices(refs));
+        framework::ModelTargets target(*TestAppearanceProviders(refs).objects);
         compare_fault = true;
         const auto failed = target.Discover(objects, scene, arrays, renderers, input, &art, &source);
         compare_fault = false;
@@ -178,7 +189,7 @@ void TestModelTargets() {
               target.Close().complete && handles.empty());
     }
     {
-        framework::ModelTargets target(*TestModelServices(refs));
+        framework::ModelTargets target(*TestAppearanceProviders(refs).objects);
         Check(target.Close().complete);
         Check(!target.Discover(objects, scene, arrays, renderers, input, &art, &source).result.complete &&
               handles.empty());

@@ -21,6 +21,7 @@ class Overlay {
     std::string InputState() const;
     // Call from the existing extension worker, never from Draw/Window.
     void ConfigurePreferences(std::filesystem::path file);
+    void SetAssetReadLog(std::function<void(const std::string&)> log);
     std::string FlushPreferences();
 
   private:

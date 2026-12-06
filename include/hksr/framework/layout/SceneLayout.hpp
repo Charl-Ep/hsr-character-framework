@@ -5,6 +5,7 @@
 #include <hksr/framework/character/CharacterRestoreState.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramState.hpp>
 #include <hksr/framework/tasks/TaskControlTypes.hpp>
+#include <hksr/framework/assets/PackageLocator.hpp>
 
 namespace hksr::framework {
 class SceneCharacters;
@@ -19,11 +20,13 @@ struct SavedReadyAction {
 };
 using SavedAction =
     std::variant<NpcMotion, SavedConfiguredAction, SavedReadyAction, ProgramAction, BattleIdle, VisualActionKey>;
+using SavedSource = std::variant<BrowseNpc, BrowsePlayer, BrowseSkin, PackageLocator>;
 struct SavedCharacter {
     std::uint64_t key = 0; // document-local identity; remapped on restoration
-    BrowseSource source;
+    SavedSource source;
     CharacterPlacement placement;
     LookIntent look;
+    FollowIntent follow;
     bool enabled = true;
     std::optional<SavedAction> action;
     std::string task_catalog;
@@ -31,6 +34,7 @@ struct SavedCharacter {
 };
 struct SceneLayout {
     std::string scene;
+    std::string follow_formation_id;
     std::vector<SavedCharacter> characters;
 };
 // No engine pointers, cached plans or event/configuration graphs enter the file.

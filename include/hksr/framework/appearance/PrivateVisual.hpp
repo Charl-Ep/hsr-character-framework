@@ -1,8 +1,9 @@
 #pragma once
 #include <hksr/framework/appearance/AppearanceTypes.hpp>
 #include <hksr/framework/assets/RendererBindings.hpp>
-#include <hksr/model/ArtAdmission.hpp>
+#include <hksr/unity/VisualObjects.hpp>
 #include <hksr/unity/AssetLeases.hpp>
+#include <hksr/unity/LocalAssetBundle.hpp>
 #include <hksr/unity/OwnedUnityObjects.hpp>
 #include <hksr/managed/ManagedObjects.hpp>
 #include <hksr/managed/ManagedArrays.hpp>
@@ -32,12 +33,13 @@ struct PrivateVisualStatus {
 // Keep until Close completes; destructor makes no engine calls.
 class PrivateVisual {
   public:
-    explicit PrivateVisual(const api::ModelServices& services);
+    explicit PrivateVisual(const api::UnityObjectResources&);
     PrivateVisual(const PrivateVisual&) = delete;
     PrivateVisual& operator=(const PrivateVisual&) = delete;
     BindingResult Prepare(api::ManagedObjects& objects, const api::SceneObjects& scene,
                           const api::ManagedArrays& arrays, const api::VisualObjects& visuals,
-                          const std::string& prefab_path, VisualRoot root);
+                          const std::string& prefab_path, VisualRoot root, const std::string& bundle = {},
+                          const api::LocalAssetBundle::Factory& bundles = {});
     // Call immediately BEFORE official Supply, even when that call later faults.
     // From here we may not destroy Art or its nonempty parent independently.
     void BeginSupply();
@@ -62,6 +64,7 @@ class PrivateVisual {
     std::unique_ptr<api::ManagedRoots> roots_;
     std::unique_ptr<api::AssetLeases> leases_;
     std::unique_ptr<api::OwnedUnityObjects> native_;
+    std::unique_ptr<api::LocalAssetBundle> bundle_;
     std::vector<api::ManagedRootId> root_ids_;
     PrivateVisualStatus status_;
 };

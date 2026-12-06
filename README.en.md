@@ -24,18 +24,18 @@ This is an unofficial third-party mod. It loads `Hksr.Api.dll` and `Hksr.Charact
 
 4. Replace the example paths with your own and launch through XXMI Launcher. Confirm these DLLs if prompted for trust. Enter exploration and press **Alt+H** to open the manager.
 
-Register one copy. Update the injection paths if you move the folder. Layouts, settings and logs are stored beside the DLLs. Close the game before updating and preserve `Layouts`, `ui-settings.cfg` and `http-settings.cfg`.
+Register one copy. Update the injection paths if you move the folder. Layouts, settings and logs are stored beside the DLLs. Close the game before updating and preserve `Layouts`, `NpcActionPackages`, `formations.json`, `external-packages.json`, `ui-settings.cfg` and `http-settings.cfg`.
 
 ## Runtime behavior
 
 - **Alt+H** shows or hides the manager.
 - **Camera presentations** toggles additional characters' camera-space and 2D effects. It is off by default and saved automatically.
-- NPC sources use NPC appearance and motions. Player sources switch exploration/battle models with the selected action domain.
-- The menu creates/deletes instances and controls actions, placement and gaze.
+- Sources include official NPCs, official players, official skins, and external character packages imported via `character.json` (with recent-package quick loading). Player sources switch exploration/battle models with the selected action domain.
+- The menu creates/deletes instances and controls actions (with smooth transitions and action-level gaze gating), expressions (for official NPCs, official players/skins, and external packages), model part visibility, placement, follow mode (with formations) and gaze.
 - Player sources load their character's packaged scripts. Task inputs select branches and targets.
-- Y movement disables ground snapping; Snap restores it. NPC behavior may also control movement.
+- Y movement disables ground snapping; Snap restores it. NPC behavior or follow navigation may also control movement.
 - Gaze supports automatic mode, character targets and world points. A maximum distance of zero adds no distance limit.
-- The manager lists characters on the current map. Each map has its own working layout and named snapshots. Its working layout is restored on return or restart; actions resume from their beginning.
+- The manager lists characters on the current map. Each map has its own working layout and named snapshots (including external package locators, actions, expressions and part visibility). Its working layout is restored on return or restart; actions resume from their beginning.
 - The interface follows the game's text language; unsupported languages use English.
 
 The features focus on character animation and visual effects. Some presentations are incomplete; omissions are listed per task. Recognized camera/environment tasks are restricted by default; initial resource loading can stall the frame.
@@ -44,7 +44,7 @@ The features focus on character animation and visual effects. Some presentations
 
 [HTTP/SSE](docs/http-api.md) is disabled by default. To configure it, copy `http-settings.example.cfg` to `http-settings.cfg` and edit that file.
 
-[Application services](docs/application-services.md) describe command results and persistence. [Presentation profiles](docs/presentation-profiles.md) configure phase idle and action completion.
+[Character packages](FORMAT.md) and [Secondary motion](docs/secondary-motion.md) document external character packages, built-in archetype action packages (`ActionPackages/`), and user action packages (`NpcActionPackages/`). [Application services](docs/application-services.md) describe command results and persistence. [Presentation profiles](docs/presentation-profiles.md) configure phase idle and action completion.
 
 Scripts are loaded from `Scripts/**/*.script.json`. See the [Script API](docs/script-api.md) for the file format.
 

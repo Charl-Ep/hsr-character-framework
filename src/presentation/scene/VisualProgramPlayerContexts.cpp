@@ -1,5 +1,4 @@
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
-#include <hksr/framework/tasks/TaskContextRegistry.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -21,13 +20,10 @@ void VisualProgramPlayer::DeclareStateContexts(std::set<std::string> names) {
 }
 std::function<bool()> VisualProgramPlayer::BindTaskParticipants(const VisualContextBinding& binding) const {
     auto native = services_.bind_participants ? services_.bind_participants(binding) : std::function<bool()>{};
-    const auto registry = services_.task_contexts;
-    const auto receiver = registry ? registry->Find(binding.receiver) : nullptr;
-    const auto caster = registry ? registry->Find(binding.caster) : nullptr;
-    const auto receiver_epoch = receiver ? receiver->Epoch() : 0, caster_epoch = caster ? caster->Epoch() : 0;
-    return [native = std::move(native), receiver, caster, receiver_epoch, caster_epoch] {
-        return (!native || native()) && (!receiver || (receiver->Active() && receiver->Epoch() == receiver_epoch)) &&
-               (!caster || (caster->Active() && caster->Epoch() == caster_epoch));
+    auto logical =
+        services_.participant_watcher ? services_.participant_watcher->BindParticipants(binding) : std::function<bool()>{};
+    return [native = std::move(native), logical = std::move(logical)] {
+        return (!native || native()) && (!logical || logical());
     };
 }
 bool VisualProgramPlayer::Current(const Execution& execution) const {

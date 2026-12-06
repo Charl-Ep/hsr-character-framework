@@ -5,37 +5,75 @@
 #include "SkinEventPreparation.hpp"
 
 namespace hksr::framework {
-CharacterInstance::CharacterInstance(api::GameWorld* world, const CharacterPackage& package,
+CharacterInstance::CharacterInstance(api::GameWorld *world, const CharacterPackage &package,
                                      std::shared_ptr<const ModelAssetInput> payload, std::string look_source,
-                                     CharacterMethods methods, api::PresentationContext::EntityEventFactory events,
-                                     VisualRoot root, std::shared_ptr<api::CharacterSkin> skin)
+                                     CharacterMethods methods,
+                                     api::PresentationContext::EntityEventFactory events, VisualRoot root,
+                                     std::shared_ptr<api::CharacterSkin> skin,
+                                     std::shared_ptr<const ExpressionProfileInput> expression,
+                                     std::string expression_error)
     : world_(world), skin_(std::move(skin)), configuration_factory_(std::move(methods.configuration)),
-      events_ready_(std::move(methods.events_ready)), models_(std::move(methods.models)),
-      entities_(models_->Entities()), npc_(skin_ ? methods.create_skin(skin_) : methods.create()) {
+      events_ready_(std::move(methods.events_ready)), appearance_providers_(std::move(methods.appearance)),
+      entities_(appearance_providers_.models->Entities()), npc_(skin_ ? methods.create_skin(skin_) : methods.create()) {
     if (!world_)
         throw std::invalid_argument("character creation epoch requires its owner world");
     if (!npc_)
         throw std::invalid_argument("character creation factory returned no session");
     avatar_id_ = package.avatar_id;
     outfit_factory_ = std::move(methods.outfit);
+    if (package.UsesExplorationCarrier()) {
+        api::ExplorationCarrierConfig carrier;
+        carrier.archetype = package.archetype;
+        carrier.shoes_type = package.shoes_type;
+        carrier.foot_scale = package.foot_scale;
+        carrier.controller = (payload && payload->exploration_controller) ? *payload->exploration_controller
+                                                                          : package.controller;
+        if (carrier.controller.mode == api::ExplorationControllerMode::Template &&
+            carrier.controller.bundle_file.empty() && !methods.exploration_controller_template.empty()) {
+            carrier.controller.bundle_file = methods.exploration_controller_template;
+        }
+        exploration_carrier_ = std::move(carrier);
+    }
     if (package.source == SourceKind::External && (!package.appearance || !payload))
         throw std::invalid_argument("external source requires its appearance and preloaded payload");
     if (package.source == SourceKind::Official && payload)
         throw std::invalid_argument("official source does not consume an external payload");
-    if (payload) {
-        alternate_ = std::make_unique<NpcModels>(*npc_, world_, payload, models_);
+    if (package.expression_profile || expression || !expression_error.empty()) {
+        const bool native_official =
+            expression &&
+            ((!expression->native.official_talk_asset.empty() && expression->native.graph_asset.empty() &&
+              expression->native.poses.empty() && !expression->native.external_graph) ||
+             !expression->native.custom_full_poses.empty());
+        if (!expression_error.empty())
+            status_.errors.push_back("expression profile: " + expression_error);
+        else if (!native_official && (!package.appearance || package.construction == ConstructionKind::StoryActor))
+            status_.errors.push_back("expression profile needs this instance's private appearance");
+        else if (!expression)
+            status_.errors.push_back("preloaded expression profile input unavailable");
+        else {
+            try {
+                auto native = methods.expression_profile ? methods.expression_profile() : nullptr;
+                expression_ = std::make_unique<ExpressionProfileRuntime>(std::move(expression), std::move(native));
+            } catch (const std::exception &error) {
+                status_.errors.push_back(std::string("expression profile: ") + error.what());
+            }
+        }
+    }
+    if (payload && !package.direct_visual) {
+        alternate_ = std::make_unique<NpcModels>(*npc_, world_, payload, appearance_providers_);
         alternate_->SetEnabled(false);
     }
     if (package.construction == ConstructionKind::StoryActor) {
         if (!package.appearance || package.source != SourceKind::Official || payload)
             throw std::invalid_argument("independent story actor requires an official model source");
         direct_config_ = package.appearance->character_config;
-        direct_roots_ = models_->CreateRoots();
+        direct_roots_ = appearance_providers_.objects->CreateRoots();
         if (events && !skin_)
             events_ = events(*npc_, world_);
-    } else if (package.appearance) {
-        appearance_ = std::make_unique<NpcAppearance>(*npc_, world_, *package.appearance, std::move(payload), root,
-                                                      std::move(look_source), models_);
+    } else if (package.appearance && !package.direct_visual) {
+        appearance_ =
+            std::make_unique<NpcAppearance>(*npc_, world_, *package.appearance, std::move(payload), root,
+                                            std::move(look_source), appearance_providers_, expression_.get());
         if (events)
             events_ = events(*npc_, world_);
         else
@@ -57,11 +95,11 @@ bool CharacterInstance::PrepareSkinBaseline(const api::WorldFrame& frame, Appear
     if (!configuration_factory_ || !events_ready_)
         throw std::runtime_error("skin event configuration service unavailable");
     if (!skin_model_type_) {
-        const auto type = models_->ComponentType(appearance.assets.objects);
+        const auto type = appearance_providers_.models->ComponentType(appearance.assets.objects);
         if (!type.call.returned || !type.object)
             throw std::runtime_error("skin baseline model Type unavailable");
         if (!direct_roots_)
-            direct_roots_ = models_->CreateRoots();
+            direct_roots_ = appearance_providers_.objects->CreateRoots();
         direct_handles_.push_back(0);
         direct_handles_.back() = direct_roots_->Keep(type.object);
         if (!direct_roots_->Status(direct_handles_.back()).ready)
@@ -74,7 +112,8 @@ bool CharacterInstance::PrepareSkinBaseline(const api::WorldFrame& frame, Appear
     bool ready = false;
     if (model.object) {
         const auto complete =
-            api::ModelLoadCompleted(models_->Models().Read(static_cast<api::CharacterModelComponent*>(model.object)));
+            api::ModelLoadCompleted(appearance_providers_.models->Models().Read(
+                static_cast<api::CharacterModelComponent*>(model.object)));
         if (!complete.read.returned)
             throw std::runtime_error("skin baseline model load state unreadable");
         ready = complete.value;
@@ -96,6 +135,64 @@ void CharacterInstance::Create(const api::StoryCreateInput& input) {
     if (input.world != world_)
         throw std::invalid_argument("character creation world differs from its owner");
     npc_->Create(input);
+}
+void CharacterInstance::Create(api::VisualActorCreateInput input, AppearanceServices services,
+                               const std::string& prefab) {
+    if (input.world != world_)
+        throw std::invalid_argument("character creation world differs from its owner");
+    direct_visual_ = std::make_unique<PrivateVisual>(*appearance_providers_.objects);
+    const auto prepared = direct_visual_->Prepare(services.assets.objects, services.scene, services.assets.arrays,
+                                                  services.visuals, prefab, VisualRoot::Prefab);
+    if (!prepared.complete)
+        throw std::runtime_error(prepared.errors.empty() ? "direct visual preparation failed" : prepared.errors.front());
+    input.model_root = direct_visual_->Status().art;
+    input.staging_root = direct_visual_->Status().staging;
+    direct_visual_->BeginSupply();
+    npc_->Create(input);
+}
+void CharacterInstance::Create(api::VisualActorCreateInput input, AppearanceServices services,
+                               const Appearance& appearance, VisualRoot root, const ModelAssetInput* payload) {
+    if (input.world != world_)
+        throw std::invalid_argument("character creation world differs from its owner");
+    direct_appearance_ = std::make_unique<AppearanceModel>(appearance_providers_, expression_.get());
+    auto& model = *direct_appearance_;
+    model.Prepare(services.assets, services.scene, services.visuals, services.config, appearance, root, payload,
+                  services.local_bundles);
+    const auto& status = model.Status();
+    if (!status.prepared) {
+        for (const auto* errors : {&status.errors, &model.Visual().preparation.errors, &status.discovery.result.errors,
+                                  &status.resources.result.errors, &status.publication.errors})
+            if (!errors->empty())
+                throw std::runtime_error(errors->front());
+        throw std::runtime_error("independent character model preparation failed");
+    }
+    input.model_root = model.Visual().art;
+    input.staging_root = model.Visual().staging;
+    input.before_model_attach = [&model](auto* component) { model.BeginDirect(component); };
+    input.world_capsule = appearance.body_collider;
+    input.exploration_carrier = exploration_carrier_;
+    input.report_optional_error = [this](const auto& error) { status_.errors.push_back(error); };
+    npc_->Create(input);
+    model.FinishDirect(npc_->Status().create_returned);
+    for (const auto& error : model.Status().errors)
+        status_.errors.push_back(error);
+}
+void CharacterInstance::ResetSecondaryMotionAfterPlacement() const {
+    if (direct_appearance_)
+        direct_appearance_->ResetSecondaryMotionAfterPlacement();
+}
+const std::vector<ModelPartVisibility>* CharacterInstance::ModelParts() const {
+    return direct_appearance_ ? &direct_appearance_->Parts() : nullptr;
+}
+const SegmentContactStatus* CharacterInstance::ContactStatus() const {
+    if (direct_appearance_ && direct_appearance_->Status().segment_contact)
+        return &*direct_appearance_->Status().segment_contact;
+    return nullptr;
+}
+void CharacterInstance::SetModelPartVisible(std::string_view renderer, bool visible) {
+    if (!direct_appearance_)
+        throw std::runtime_error("character has no private Art parts");
+    direct_appearance_->SetPartVisible(renderer, visible);
 }
 void CharacterInstance::Remove() {
     npc_->Remove();
@@ -137,7 +234,89 @@ bool CharacterInstance::AlternatePayloadDetached() const {
 bool CharacterInstance::ExplorationInputsDetached() const {
     return (!appearance_ || appearance_->InputsDetached()) && (!events_ || events_->InputsDetached());
 }
-void CharacterInstance::Service(const api::WorldFrame& frame, AppearanceServices services,
+bool CharacterInstance::RequestExpression(const ExpressionSelection &selection, std::string &error) {
+    if (!expression_) {
+        error = "expression profile unavailable for this instance";
+        return false;
+    }
+    const bool accepted = selection.pose
+                              ? expression_->RequestPose(*selection.pose, selection.transition_seconds, error)
+                              : expression_->RequestDefault(selection.transition_seconds, error);
+    if (accepted)
+        pending_expression_restore_.reset();
+    return accepted;
+}
+std::optional<api::ExpressionProfileBinding> CharacterInstance::NativeExpressionBinding(const api::EntityToken& owner,
+                                                                                        AppearanceServices& services) {
+    auto seal_current = [&] {
+        if (native_expression_model_) {
+            expression_->SealBeforeRelease({native_expression_model_, native_expression_generation_});
+            native_expression_model_ = nullptr;
+            native_expression_art_ = nullptr;
+        }
+    };
+    if (!owner.entity || !appearance_providers_.models || !appearance_providers_.objects) {
+        seal_current();
+        return std::nullopt;
+    }
+    const auto current = entities_.Read(owner.entity);
+    if (!current.loaded.read.returned || !current.loaded.value || !current.owner_world.read.returned ||
+        current.owner_world.value != world_) {
+        seal_current();
+        return std::nullopt;
+    }
+    if (!native_expression_model_type_) {
+        const auto type = appearance_providers_.models->ComponentType(services.assets.objects);
+        if (!type.call.returned || !type.object)
+            return std::nullopt;
+        if (!direct_roots_)
+            direct_roots_ = appearance_providers_.objects->CreateRoots();
+        direct_handles_.push_back(0);
+        direct_handles_.back() = direct_roots_->Keep(type.object);
+        if (!direct_roots_->Status(direct_handles_.back()).ready) {
+            direct_handles_.pop_back();
+            return std::nullopt;
+        }
+        native_expression_model_type_ = type.object;
+    }
+    const auto component = entities_.Component(owner.entity, native_expression_model_type_);
+    if (!component.call.returned || !component.object) {
+        seal_current();
+        return std::nullopt;
+    }
+    auto* model = static_cast<api::CharacterModelComponent*>(component.object);
+    const auto& models = appearance_providers_.models->Models();
+    const auto state = models.Read(model);
+    const auto complete = api::ModelLoadCompleted(state);
+    if (!complete.read.returned || !complete.value || !state.changing.read.returned || state.changing.value) {
+        seal_current();
+        return std::nullopt;
+    }
+    const auto art = models.Art(model);
+    if (!art.read.returned || !art.value) {
+        seal_current();
+        return std::nullopt;
+    }
+    if (model != native_expression_model_ || art.value != native_expression_art_) {
+        seal_current();
+        native_expression_model_ = model;
+        native_expression_art_ = art.value;
+        ++native_expression_generation_;
+    }
+    const auto generation = native_expression_generation_;
+    return api::ExpressionProfileBinding{
+        {model, generation},
+        art.value,
+        [this, model, art_ptr = art.value, generation] {
+            if (status_.closed || expression_owner_ended_ || native_expression_model_ != model ||
+                native_expression_art_ != art_ptr || native_expression_generation_ != generation)
+                return false;
+            const auto live_art = appearance_providers_.models->Models().Art(model);
+            return live_art.read.returned && live_art.value == art_ptr;
+        },
+        true};
+}
+void CharacterInstance::Service(const api::WorldFrame &frame, AppearanceServices services,
                                 api::AnimationInputTypes types) {
     if (status_.closed)
         return;
@@ -170,7 +349,7 @@ void CharacterInstance::Service(const api::WorldFrame& frame, AppearanceServices
     }
     // Each subsystem makes its own ownership/argument checks. An unavailable
     // event file does not suppress geometry or prevent official NPC disposal.
-    // Retirement calls run before MakeEntityDie; native/GC draining continues
+    // Retirement calls run before entity disposal; native/GC draining continues
     // afterward, including later worlds without old-world method calls.
     if (events_)
         events_->Service(frame);
@@ -181,6 +360,44 @@ void CharacterInstance::Service(const api::WorldFrame& frame, AppearanceServices
     if (alternate_) {
         alternate_->SetEnabled(status_.alternate_payload_enabled && ExplorationInputsDetached());
         alternate_->Service(frame, services.assets, services.scene);
+    }
+    bool expression_closed = !expression_ || expression_->Status().closed;
+    if (expression_) {
+        if (gone || npc.removal_requested) {
+            native_expression_model_ = nullptr;
+            native_expression_art_ = nullptr;
+            if (gone && !expression_owner_ended_) {
+                expression_owner_ended_ = true;
+                expression_->OwnerEnded();
+            }
+            expression_closed = expression_->Close(); // never gates private Art retirement above
+        } else if (own_frame) {
+            const auto *active = direct_appearance_ ? direct_appearance_.get() :
+                                 appearance_ ? appearance_->Active() : nullptr;
+            const auto binding =
+                (direct_appearance_ || appearance_)
+                    ? (active ? active->ExpressionBinding() : std::nullopt)
+                    : NativeExpressionBinding(owner, services);
+            const auto restore = [&] {
+                if (!pending_expression_restore_)
+                    return;
+                if (!pending_expression_restore_->pose) {
+                    pending_expression_restore_.reset();
+                    return;
+                }
+                if (expression_->Status().choices.empty() &&
+                    expression_->Status().native.phase != api::ExpressionProfilePhase::Failed)
+                    return;
+                const auto selected = *pending_expression_restore_;
+                pending_expression_restore_.reset();
+                std::string error;
+                if (!RequestExpression(selected, error))
+                    status_.errors.push_back("expression restore: " + error);
+            };
+            restore();
+            expression_->Service(binding);
+            restore();
+        }
     }
     if (events_ && status_.exploration_inputs_enabled && status_.exploration_events_enabled &&
         !npc_->Status().removal_requested && frame.world == world_ && frame.disposing.read.returned &&
@@ -221,6 +438,17 @@ void CharacterInstance::Service(const api::WorldFrame& frame, AppearanceServices
         }
     }
     npc_->Service(frame);
+    const bool actor_closed = !npc_->Status().create_started || npc_->Status().closed;
+    bool direct_visual_closed = !direct_visual_;
+    if (direct_visual_ && actor_closed && npc_->Status().removal_requested) {
+        direct_visual_->OwnerEnded();
+        direct_visual_closed = direct_visual_->Close(services.visuals).complete;
+    }
+    bool direct_appearance_closed = !direct_appearance_;
+    if (direct_appearance_ && actor_closed && npc_->Status().removal_requested) {
+        direct_appearance_->OwnerGone();
+        direct_appearance_closed = direct_appearance_->Close(services.visuals).complete;
+    }
     if (outfit_ && npc_->Status().closed)
         outfit_->Close(false);
     const bool skin_configuration_closed =
@@ -229,9 +457,10 @@ void CharacterInstance::Service(const api::WorldFrame& frame, AppearanceServices
     if (npc_->Status().closed && direct_roots_)
         for (auto id : direct_handles_)
             direct_closed = direct_roots_->Release(id).complete && direct_closed;
-    status_.closed = direct_closed && skin_configuration_closed && npc_->Status().closed &&
-                     (!outfit_ || outfit_->Status().closed) && (!appearance_ || appearance_->Status().closed) &&
-                     (!events_ || events_->Status().closed) &&
-                     (!alternate_ || alternate_->Status().closed);
+    status_.closed = direct_closed && direct_visual_closed && direct_appearance_closed && skin_configuration_closed &&
+                     ((direct_visual_ || direct_appearance_) ? actor_closed : npc_->Status().closed) &&
+                     expression_closed && (!outfit_ || outfit_->Status().closed) &&
+                     (!appearance_ || appearance_->Status().closed) &&
+                     (!events_ || events_->Status().closed) && (!alternate_ || alternate_->Status().closed);
 }
 }

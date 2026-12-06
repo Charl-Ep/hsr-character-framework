@@ -1,5 +1,6 @@
 #pragma once
 #include <hksr/framework/appearance/PrivateVisual.hpp>
+#include <hksr/model/ArtAdmission.hpp>
 #include <hksr/model/ModelAccess.hpp>
 #include <hksr/model/ModelRelease.hpp>
 
@@ -24,11 +25,13 @@ struct ArtSlotStatus {
 // object and in-flight callbacks. Explicit engine-thread operations only.
 class ArtSlot {
   public:
-    ArtSlot(PrivateVisual& visual, std::shared_ptr<const api::ModelServices> services,
+    ArtSlot(PrivateVisual& visual, api::ArtAdmission, api::ModelAccess, std::unique_ptr<api::ManagedRoots>,
             api::ModelReleaseSink payload_release);
     ArtSlot(const ArtSlot&) = delete;
     ArtSlot& operator=(const ArtSlot&) = delete;
     void Submit(api::ManagedObjects& objects, api::CharacterModelComponent* model);
+    void BeginDirect(api::CharacterModelComponent* model);
+    void FinishDirect(bool attached);
     // Active retirement: calls official unload only if the slot still points
     // at THIS Art. Call before retiring the NPC or switching the full model.
     void RequestUnload();
@@ -52,14 +55,16 @@ class ArtSlot {
     static void Before(const api::ModelReleaseEvent&, void*);
     static void Failure(const api::ModelReleaseEvent&, const char*, void*) noexcept;
     void Notify(const api::ModelReleaseEvent&);
+    void BeginSupply(api::CharacterModelComponent* model);
+    void ObserveAdoption(api::CharacterModelComponent* model);
     void* Keep(api::ObjectResult, const char*);
     PrivateVisual& visual_;
-    std::shared_ptr<const api::ModelServices> services_;
-    const api::ArtAdmission& admission_;
-    const api::ModelAccess& model_access_;
+    api::ArtAdmission admission_;
+    api::ModelAccess model_access_;
     std::unique_ptr<api::ManagedRoots> roots_;
     api::ModelReleaseSink payload_;
     std::vector<api::ManagedRootId> root_ids_;
     ArtSlotStatus status_;
+    bool direct_ = false;
 };
 }

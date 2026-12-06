@@ -3,8 +3,10 @@
 #include <hksr/presentation/PresentationContext.hpp>
 #include <hksr/presentation/events/AnimationEventPolicy.hpp>
 #include <hksr/control/MouseMode.hpp>
+#include <hksr/control/ExplorationNavigation.hpp>
 #include <hksr/world/WorldMap.hpp>
 #include <hksr/world/WorldPlacement.hpp>
+#include <hksr/world/LocalSpatialQueries.hpp>
 #include <hksr/presentation/PresentationResources.hpp>
 #include <hksr/runtime/RuntimeHost.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramRuntime.hpp>
@@ -15,10 +17,10 @@ namespace hksr::framework {
 // owned by the SDK context and outlive all appearance/session consumers.
 class RuntimeServices {
   public:
-    RuntimeServices(api::ManagedObjects& objects, api::PresentationBindings bindings);
-    RuntimeServices(api::RuntimeMetadata&, api::RuntimeCapabilities, api::PresentationIsolationPolicy,
+    RuntimeServices(api::ManagedObjects& objects, std::unique_ptr<api::PresentationContext> context);
+    RuntimeServices(api::RuntimeMetadata&, api::PresentationIsolationPolicy,
                     std::function<void(const std::string&)> trace);
-    CharacterSessionServices Sessions(bool event_tracking) const;
+    CharacterSessionServices Sessions() const;
     void SetActorAudioEvents(std::vector<api::ActorAudioEvent> events) {
         audio_events_ = std::move(events);
     }
@@ -45,6 +47,16 @@ class RuntimeServices {
     api::PlacementSnapshot ReadPlayerPlacement(const api::WorldFrame& frame) const {
         return context_->ReadPlayerPlacement(frame);
     }
+    std::optional<api::Position3> ProjectLocalPoint(api::Position3 point) const {
+        return spatial_ ? spatial_->Project(point) : std::nullopt;
+    }
+    std::optional<api::Position3> SampleLocalPosition(api::Position3 point, float max_distance = 4.0f) const {
+        return spatial_ ? spatial_->SamplePosition(point, max_distance) : std::nullopt;
+    }
+    std::vector<api::Position3> FindLocalPath(api::Position3 from, api::Position3 to) const {
+        return spatial_ ? spatial_->Path(from, to) : std::vector<api::Position3>{};
+    }
+    api::ExplorationNavigationSession::Factory ExplorationNavigations() const;
     const std::vector<std::string>& BindingErrors() const {
         return context_->BindingErrors();
     }
@@ -80,9 +92,13 @@ class RuntimeServices {
     }
 
   private:
-    RuntimeServices(api::ManagedObjects&, std::unique_ptr<api::PresentationContext>);
     api::ManagedObjects& objects_;
     std::unique_ptr<api::PresentationContext> context_;
+    std::unique_ptr<api::LocalSpatialQueries> spatial_;
+    api::RuntimeMetadata* metadata_ = nullptr;
+    mutable api::LocalAssetBundle::Factory local_bundles_;
+    mutable api::LookSupport::Factory look_support_;
+    mutable api::ExplorationNavigationSession::Factory exploration_navigations_;
     std::unique_ptr<VisualProgramRuntime> programs_;
     std::vector<api::ActorAudioEvent> audio_events_;
     std::vector<NativeVoiceCue> native_voice_cues_;

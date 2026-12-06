@@ -1,4 +1,5 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
+#include <hksr/framework/presentation/playback/NpcActionResolver.hpp>
 #include <hksr/model/ModelAccess.hpp>
 #include "../audio/ActorVoicePlayer.hpp"
 #include "ExpressionPlayer.hpp"
@@ -303,6 +304,15 @@ void ActionPlayback::Complete(const api::WorldFrame& frame, api::ManagedObjects&
         status_.completion_note = e.what();
     }
 }
+void* ActionPlayback::ClipAnimator(api::ManagedObjects& objects) {
+    const auto component = resources_.Component(api::AnimationComponent::Model, objects);
+    if (!component.call.returned || !component.object)
+        throw std::runtime_error("own model unavailable");
+    const auto model = models_.Read(static_cast<api::CharacterModelComponent*>(component.object));
+    if (!model.changing.read.returned || !model.animator.read.returned)
+        throw std::runtime_error("current model/Animator observation unavailable");
+    return model.changing.value ? nullptr : model.animator.value;
+}
 void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::ManagedObjects& objects,
                              double playback_rate) {
     if (servicing_ || status_.closing || status_.closed)
@@ -331,6 +341,31 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
         return;
     }
     resources_.Drain();
+    void* clip_animator = nullptr;
+    std::string clip_model_error;
+    if (independent_clips_ && ready) {
+        try {
+            clip_animator = ClipAnimator(objects);
+            const auto sample = clip_driver_.advance ? clip_driver_.advance(clip_animator, playback_rate)
+                                                     : engine_->AdvanceClips(clip_animator, playback_rate);
+            if (!sample.available) {
+                active_clip_normalized_time_.reset();
+                RetireClipCues(true);
+            } else {
+                if (sample.start_active && std::isfinite(sample.start_time) && sample.start_time >= 0.0)
+                    active_clip_normalized_time_ = static_cast<float>(sample.start_time);
+                else
+                    active_clip_normalized_time_.reset();
+                const auto mixed = ApplyClipTransition(sample);
+                if (!pending_)
+                    TickClipCues(mixed, objects);
+            }
+        } catch (const std::exception& e) {
+            if (!clip_animator)
+                clip_model_error = e.what();
+            status_.completion_note = e.what();
+        }
+    }
     if (!ready)
         return;
     if (program_ && program_->Restoring()) {
@@ -468,6 +503,8 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
             const auto* npc = std::get_if<NpcMotion>(&receipt.request);
             const auto* state = std::get_if<AnimatorState>(&receipt.request);
             const auto* free_state = std::get_if<FreeStyleState>(&receipt.request);
+            const bool independent_return = independent_clips_ && free_state != nullptr;
+            const bool independent = (npc && independent_clips_) || independent_return;
             std::optional<FreeStyleState> program_body;
             if (const auto* selected = std::get_if<ProgramAction>(&receipt.request)) {
                 if (!program_ || !presentation_enabled_)
@@ -484,7 +521,13 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
             const auto* visual = std::get_if<VisualState>(&receipt.request);
             const auto* ready_state = std::get_if<ReadyState>(&receipt.request);
             bool secondary = false;
-            if (!npc || visual_ || ready_) {
+            if (independent) {
+                if (!clip_model_error.empty())
+                    throw std::runtime_error(clip_model_error);
+                animator = clip_animator;
+                if (!animator)
+                    wait("model/Animator loading");
+            } else if (!npc || visual_ || ready_) {
                 const auto component = resources_.Component(api::AnimationComponent::Model, objects);
                 if (!component.call.returned || !component.object)
                     throw std::runtime_error("own model unavailable");
@@ -505,8 +548,8 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                     }
                 }
             }
-            if ((npc && !visual_ && !ready_) || animator) {
-                if (!npc && !visual && !ready_state) {
+            if ((npc && !independent && !visual_ && !ready_) || animator) {
+                if (!npc && !independent && !visual && !ready_state) {
                     const auto& name = state ? state->name : free_state->name;
                     if (name.empty() || name.find('\0') != std::string::npos)
                         throw std::runtime_error("invalid animation state name");
@@ -530,7 +573,7 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                 }
                 if (receipt.outcome != ActionOutcome::StateAbsent && !secondary) {
                     void* style = nullptr;
-                    if (!state) {
+                    if (!state && !independent) {
                         const auto component = resources_.Component(api::AnimationComponent::FreeStyle, objects);
                         if (!component.call.returned || !component.object)
                             throw std::runtime_error("own FreeStyle executor unavailable");
@@ -567,11 +610,64 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                                 if (Ended() || status_.closing || revision != intent_revision_)
                                     receipt.outcome = ActionOutcome::Cancelled;
                                 else {
-                                    if (npc)
-                                        receipt.call = actions_.PlayNpcMotion(style, npc->id);
-                                    else if (state)
-                                        receipt.call = actions_.PlayAnimator(animator, receipt.hash.value, state->layer,
-                                                                             state->normalized_time);
+                                    if (independent_return) {
+                                        if (clip_driver_.stop)
+                                            clip_driver_.stop(0.25f);
+                                        else
+                                            engine_->StopClips(0.25f);
+                                        RetireClipCues(false);
+                                        active_clip_path_.clear();
+                                        active_clip_normalized_time_.reset();
+                                        receipt.call = {true, 0};
+                                    } else if (independent) {
+                                        PlayClipAction(*npc, animator);
+                                        active_clip_path_.clear();
+                                        active_clip_normalized_time_.reset();
+                                        receipt.call = {true, 0};
+                                    } else if (npc) {
+                                        auto id = npc->id;
+                                        if (npc->package) {
+                                            if (!npc->definition || npc->definition->id != npc->package->package_id)
+                                                throw std::runtime_error("NPC action package definition is unavailable: " + npc->package->package_id);
+                                            const auto found = npc->definition->actions.find(npc->package->action_key);
+                                            if (found == npc->definition->actions.end())
+                                                throw std::runtime_error("NPC action package key is unavailable: " + npc->package->action_key);
+                                            if (!read_npc_motions_)
+                                                throw std::runtime_error("owned NPC action source reader is unavailable");
+                                            if (!npc_source_ || npc_style_ != style) {
+                                                auto source = read_npc_motions_(style);
+                                                if (Ended() || status_.closing || revision != intent_revision_)
+                                                    throw std::runtime_error("NPC action owner changed during source query");
+                                                npc_source_ = std::move(source);
+                                                npc_style_ = style;
+                                            }
+                                            const auto& action = found->second;
+                                            const auto* previous = status_.last && status_.last->outcome == ActionOutcome::Returned
+                                                                       ? std::get_if<NpcMotion>(&status_.last->request)
+                                                                       : nullptr;
+                                            receipt.npc_ending = action.ending && previous &&
+                                                                 previous->package == npc->package && !status_.last->npc_ending;
+                                            const auto& phase = receipt.npc_ending ? *action.ending
+                                                                                  : static_cast<const NpcActionPhase&>(action);
+                                            try {
+                                                id = ResolveNpcAction(phase, *npc_source_);
+                                            } catch (...) {
+                                                InvalidateNpcMotionSource(); // a later explicit request may refresh a partial read
+                                                throw;
+                                            }
+                                            receipt.resolved_npc_motion = id;
+                                        }
+                                        receipt.call = actions_.PlayNpcMotion(style, id);
+                                    }
+                                    else if (state) {
+                                        if (state->transition_duration > 0.f && actions_.HasCrossFade())
+                                            receipt.call = actions_.CrossFade(
+                                                animator, receipt.hash.value, state->transition_duration, state->layer,
+                                                state->normalized_time);
+                                        else
+                                            receipt.call = actions_.PlayAnimator(animator, receipt.hash.value,
+                                                                                 state->layer, state->normalized_time);
+                                    }
                                     else
                                         receipt.call = actions_.PlayFreeStyleState(
                                             style, receipt.hash.value, free_state->normalized_transition_duration,
@@ -580,7 +676,7 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                                         receipt.call.returned ? ActionOutcome::Returned : ActionOutcome::CallFailed;
                                 }
                             }
-                            if (receipt.call.returned && presentation_enabled_ && !npc && !visual &&
+                            if (receipt.call.returned && presentation_enabled_ && !npc && !independent && !visual &&
                                 (!state || state->layer == 0) && revision == intent_revision_ && !Ended()) {
                                 // A program with phase contexts owns phase selection.
                                 // Otherwise retain the profile's phase-only policy
@@ -601,7 +697,7 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                             if (receipt.outcome == ActionOutcome::Returned && !visual &&
                                 (!state || state->layer == 0))
                                 receipt.accepted_effect = NormalBodyAccepted{};
-                            if (receipt.call.returned && !npc && !visual && !ready_state &&
+                            if (receipt.call.returned && !npc && !independent && !visual && !ready_state &&
                                 (!state || state->layer == 0) && revision == intent_revision_ && !Ended() &&
                                 !program_playback_ &&
                                 ((state ? state->name : free_state->name) != CompletionState() ||
@@ -622,6 +718,11 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                           : (status_.closing || revision != intent_revision_) ? ActionOutcome::Cancelled
                                                                               : ActionOutcome::Unavailable;
         receipt.detail = error.what();
+    } catch (...) {
+        receipt.outcome = Ended()                                             ? ActionOutcome::OwnerEnded
+                          : (status_.closing || revision != intent_revision_) ? ActionOutcome::Cancelled
+                                                                              : ActionOutcome::Unavailable;
+        receipt.detail = "unknown action playback failure";
     }
     // A callback may have queued a newer intent. Never overwrite it with the
     // command just completed, including a still-waiting older command.
@@ -656,13 +757,14 @@ bool ActionPlayback::Close(const api::WorldFrame& frame) {
     // Close has no object allocator. Cancelled hit leases only use retained
     // components; ServiceEffects drains them before the session is released.
     CancelReadyEffect();
+    RetireClipCues(true);
     CollectEffects(frame);
     ServiceSecondaryLayers(frame.sequence);
     // Entity retirement already owns Art teardown. Do not call its old Animator.
     visual_.reset();
     ready_.reset();
     const bool inputs_closed = engine_->Close();
-    status_.closed = inputs_closed && voice_player_->Drained() &&
+    status_.closed = inputs_closed && voice_player_->Drained() && clip_sounds_.empty() &&
                      secondary_layers_.empty() && hit_requests_.Drained() && hit_effects_.empty() && effects_.empty() &&
                      !action_exit_ && retired_exits_.empty() && (!program_ || program_->Drained());
     return status_.closed;

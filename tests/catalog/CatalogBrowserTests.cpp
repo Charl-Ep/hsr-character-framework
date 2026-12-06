@@ -1,4 +1,5 @@
 #include <hksr/framework/catalog/CatalogBrowser.hpp>
+#include <hksr/framework/character/CharacterPlan.hpp>
 #include <stdexcept>
 #include <iostream>
 #include <type_traits>
@@ -15,6 +16,10 @@ void CheckAt(bool condition, int line) {
         throw std::runtime_error("catalog browser test failed at line " + std::to_string(line));
 }
 #define Check(...) CheckAt((__VA_ARGS__), __LINE__)
+CharacterPlan PlanOf(const CatalogBrowser& browser, std::uint64_t request,
+                     std::shared_ptr<const ModelAssetInput> payload = {}, std::string look = {}) {
+    return CharacterPlan::FromPrepared(browser.Prepared(request), std::move(payload), std::move(look));
+}
 void Finish(CatalogBrowser& browser) {
     for (unsigned i = 0; i != 100; ++i) {
         browser.Advance();
@@ -182,10 +187,10 @@ void TestCatalogBrowser() {
         names.Advance(0, now);
         Check(names.Snapshot()->Source(pending)->phase == SourceRequestPhase::Ready);
         Check(names.Snapshot()->text_language == "en"); // Name batch still pending.
-        const auto plan = names.Plan(pending);
+        const auto plan = PlanOf(names, pending);
         for (int i = 0; i < 12; ++i)
             names.Advance(0, now);
-        Check(names.Snapshot()->text_language == "zh-cn" && names.Plan(pending).package.id == plan.package.id);
+        Check(names.Snapshot()->text_language == "zh-cn" && PlanOf(names, pending).package.id == plan.package.id);
         Check(table_reads == 2 && skin_reads == 2);
         // Missing language after collecting a partial batch pauses only names.
         language = "en";
@@ -361,10 +366,10 @@ void TestCatalogBrowser() {
     Check(std::get<BrowsePlayer>(view->Source(selection)->input).key.skin == 1);
     Check(table_reads == 1 &&
           view->Source(selection)->result.character->appearance->template_prefab == "Skin.prefab");
-    Check(browser.Plan(selection).package.npc_id == 0 &&
-          browser.Plan(selection).package.construction == ConstructionKind::StoryActor);
+    Check(PlanOf(browser, selection).package.npc_id == 0 &&
+          PlanOf(browser, selection).package.construction == ConstructionKind::StoryActor);
     Check(document_reads["Battle/A"] == 1 && document_reads["Event/Shared"] == 1 && ability_reads == 1);
-    Check(view->Source(selection)->actions.proposals.size() >= 4 && browser.Plan(selection).alternate);
+    Check(view->Source(selection)->actions.proposals.size() >= 4 && PlanOf(browser, selection).alternate);
     // Exercise the production CatalogReaders -> Browser -> ActionCatalog ->
     // immutable request path, not defaults injected directly into playback.
     Check(ready_reads == 1 && view->Source(selection)->actions.ready_actions.size() == 1);
@@ -373,7 +378,7 @@ void TestCatalogBrowser() {
     Check(defaults.hit_additive_layer.value == "HitAdditive" && defaults.hit_override_layer.value == "HitOverride");
     Check(defaults.empty_layer_state.value == "Empty" && defaults.transition_in.value == 0.17f);
     Check(defaults.transitions.size() == 1 && defaults.transitions.front().state.value == "DefaultReadyEdge");
-    const auto roots = browser.Plan(selection).action_sources;
+    const auto roots = PlanOf(browser, selection).action_sources;
     const auto ready_pose = browser.ResolvePose(roots, ReadyPoseSelection{"Battle/A", 0, -1});
     Check(ready_pose && std::get<ReadyState>(*ready_pose).actions->defaults.transition_in.value == 0.17f);
     Check(document_reads["Battle/A"] == 1 && ready_reads == 1); // resolver uses the shared cache
@@ -397,9 +402,9 @@ void TestCatalogBrowser() {
     Check(pose_visual_reads == 1 && document_reads["Battle/A"] == 1);
     const auto immutable = view;
     const auto current = browser.Prepare(BrowseNpc{91});
-    Check(browser.Plan(selection).package.appearance.has_value()); // another client cannot invalidate it
+    Check(PlanOf(browser, selection).package.appearance.has_value()); // another client cannot invalidate it
     Finish(browser);
-    Check(browser.Plan(current).package.npc_id == 91 && !browser.Plan(current).package.appearance);
+    Check(PlanOf(browser, current).package.npc_id == 91 && !PlanOf(browser, current).package.appearance);
     Check(std::get<BrowseNpc>(browser.Snapshot()->Source(current)->input).id == 91u);
     Check(immutable->sources.size() == 1 && immutable->Source(selection)->result.character->appearance.has_value());
     browser.Prepare(BrowsePlayer{{11, 0, 1}});
@@ -429,17 +434,17 @@ void TestCatalogBrowser() {
     CatalogBrowser partial(readers);
     selection = partial.Prepare(BrowsePlayer{{11, 0, 0}});
     Finish(partial);
-    Check(partial.Plan(selection).package.appearance && !partial.Plan(selection).alternate);
+    Check(PlanOf(partial, selection).package.appearance && !PlanOf(partial, selection).alternate);
     const auto original_source = partial.Snapshot()->sources.at(selection);
-    const auto original_plan = partial.Plan(selection);
+    const auto original_plan = PlanOf(partial, selection);
     auto reads = document_reads["Battle/A"];
     partial.Advance();
     Check(document_reads["Battle/A"] == reads);
     broken_battle = false;
     const auto retry = partial.RetrySource(selection);
     Finish(partial);
-    Check(partial.Plan(retry).alternate.has_value() && document_reads["Battle/A"] == reads + 1);
-    Check(!partial.Plan(selection).alternate); // old result is not silently rewritten
+    Check(PlanOf(partial, retry).alternate.has_value() && document_reads["Battle/A"] == reads + 1);
+    Check(!PlanOf(partial, selection).alternate); // old result is not silently rewritten
     Check(!original_plan.alternate && !original_source->result.presentation &&
           original_source->phase == SourceRequestPhase::Ready);
     // Table failure is not a dependency of an author's explicit NPC package.
@@ -450,7 +455,7 @@ void TestCatalogBrowser() {
     package.npc_id = 123;
     selection = authored.Prepare(package);
     Finish(authored);
-    Check(authored.Plan(selection).package.npc_id == 123 && !authored.Snapshot()->table_error.empty());
+    Check(PlanOf(authored, selection).package.npc_id == 123 && !authored.Snapshot()->table_error.empty());
     broken_tables = false;
     authored.Request(true);
     Finish(authored);
@@ -464,15 +469,15 @@ void TestCatalogBrowser() {
         const auto published = authored.Snapshot();
         auto payload = std::make_shared<ModelAssetInput>();
         std::weak_ptr<const ModelAssetInput> retained = payload;
-        auto copy = authored.Plan(request, payload);
+        auto copy = PlanOf(authored, request, payload);
         payload.reset();
         authored.Request(true);
         Finish(authored);
-        Check(authored.Plan(request).package.id == external.id && !retained.expired());
+        Check(PlanOf(authored, request).package.id == external.id && !retained.expired());
         authored.ReleaseSource(request);
         bool released = false;
         try {
-            authored.Plan(request);
+            PlanOf(authored, request);
         } catch (const std::invalid_argument&) {
             released = true;
         }
@@ -494,15 +499,15 @@ void TestCatalogBrowser() {
     const auto independent = variants.Prepare(BrowsePlayer{{1202, 0, 0}});
     Finish(variants);
     Check(variants.Snapshot()->Source(independent)->phase == SourceRequestPhase::Ready);
-    Check(variants.Plan(independent).package.npc_id == 0 &&
-          variants.Plan(independent).package.construction == ConstructionKind::StoryActor &&
-          variants.Plan(independent).package.appearance->template_prefab == "Player.prefab");
+    Check(PlanOf(variants, independent).package.npc_id == 0 &&
+          PlanOf(variants, independent).package.construction == ConstructionKind::StoryActor &&
+          PlanOf(variants, independent).package.appearance->template_prefab == "Player.prefab");
     rows.npcs.rows.clear();
     variants.Request(true);
     const auto without_npcs = variants.Prepare(BrowsePlayer{{1202, 0, 0}});
     Finish(variants);
-    Check(variants.Plan(without_npcs).package.npc_id == 0 &&
-          variants.Plan(without_npcs).package.appearance->template_prefab == "Player.prefab");
+    Check(PlanOf(variants, without_npcs).package.npc_id == 0 &&
+          PlanOf(variants, without_npcs).package.appearance->template_prefab == "Player.prefab");
     auto unavailable_readers = readers;
     unavailable_readers.ready_defaults = []() -> api::ReadyAnimationDefaults {
         throw std::runtime_error("defaults read failed");
@@ -653,7 +658,7 @@ void TestCatalogBrowser() {
     Check(concurrent_tables == 0);
     bool early = false;
     try {
-        requests.Plan(slow);
+        PlanOf(requests, slow);
     } catch (const std::runtime_error&) {
         early = true;
     }
@@ -662,26 +667,26 @@ void TestCatalogBrowser() {
         requests.Advance();
     Check(requests.Snapshot()->Source(fast)->phase == SourceRequestPhase::Ready &&
           requests.Snapshot()->Source(slow)->phase == SourceRequestPhase::Ready);
-    Check(requests.Plan(fast).package.npc_id == 32); // no head-of-line block
+    Check(PlanOf(requests, fast).package.npc_id == 32); // no head-of-line block
     Finish(requests);
-    Check(requests.Plan(slow).package.npc_id == 0 && requests.Plan(duplicate).package.npc_id == 0);
+    Check(PlanOf(requests, slow).package.npc_id == 0 && PlanOf(requests, duplicate).package.npc_id == 0);
     Check(requests.Snapshot()->Source(fault)->phase == SourceRequestPhase::Failed);
     Check(concurrent_tables == 1);
     const auto completed = requests.Snapshot();
-    const auto copied_plan = requests.Plan(slow);
+    const auto copied_plan = PlanOf(requests, slow);
     requests.Request(true);
-    Check(requests.Plan(fast).package.npc_id == 32); // table refresh doesn't revoke copied results
+    Check(PlanOf(requests, fast).package.npc_id == 32); // table refresh doesn't revoke copied results
     requests.ReleaseSource(slow);
     bool released = false;
     try {
-        requests.Plan(slow);
+        PlanOf(requests, slow);
     } catch (const std::invalid_argument&) {
         released = true;
     }
     Check(released);
     Check(copied_plan.package.npc_id == 0 && completed->Source(slow)->phase == SourceRequestPhase::Ready);
     Finish(requests);
-    Check(concurrent_tables == 2 && requests.Plan(duplicate).package.npc_id == 0);
+    Check(concurrent_tables == 2 && PlanOf(requests, duplicate).package.npc_id == 0);
     const auto before_batch = requests.Snapshot();
     std::uint64_t batched = 0;
     requests.BatchSources([&] {

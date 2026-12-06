@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 #include <hksr/framework/application/ApplicationService.hpp>
 
 namespace hksr::framework {
@@ -31,5 +32,6 @@ inline bool HasTaskVariants(const CharacterTaskEntry& entry) {
 }
 bool HasTaskInputs(const CharacterTaskEntry&);
 bool CanConfigureTask(const CharacterTaskEntry&);
-std::vector<CharacterTaskEntry> CharacterTasks(const ApplicationSnapshot&, std::uint64_t character);
+std::vector<CharacterTaskEntry> CharacterTasks(const ApplicationSnapshot&, std::uint64_t character,
+                                               std::string_view language = "en");
 }

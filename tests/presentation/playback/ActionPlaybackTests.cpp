@@ -2,8 +2,9 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
 #include <hksr/model/ModelAccess.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
-#include <hksr/framework/presentation/playback/TaskPlaybackBindings.hpp>
+#include <hksr/framework/character/TaskPlaybackBindings.hpp>
 #include <hksr/framework/tasks/TaskPresentation.hpp>
+#include <hksr/framework/assets/NpcActionPackage.hpp>
 #include <Windows.h>
 #include <iostream>
 #include <map>
@@ -25,7 +26,8 @@ std::vector<std::unique_ptr<std::string>> strings;
 bool loaded = true, initialized = true, changing = false, exists = true, fault = false, requeue = false,
      dispose_on_has = false;
 bool cancel_on_init = false, cancel_on_has = false;
-unsigned reads = 0, plays = 0, npc_plays = 0, state_plays = 0, hashes = 0;
+unsigned reads = 0, plays = 0, crossfades = 0, npc_plays = 0, state_plays = 0, hashes = 0;
+unsigned expected_npc = 912;
 int current_hash = 93, current_full_hash = 0;
 float current_time = 0;
 bool looping = false, transitioning = false;
@@ -149,7 +151,7 @@ void __fastcall Play(void* value, int hash, int layer, float time, void*) {
         RaiseException(0xE0680001, 0, 0, nullptr);
 }
 void __fastcall Npc(void* value, unsigned id, void*) {
-    Check(value == &style && id == 912);
+    Check(value == &style && id == expected_npc);
     ++npc_plays;
 }
 void __fastcall State(void* value, int hash, float first, float second, void*) {
@@ -158,9 +160,10 @@ void __fastcall State(void* value, int hash, float first, float second, void*) {
     ++state_plays;
 }
 void __fastcall CrossFade(void* value, int hash, float blend, int layer, float start, float progress, void*) {
-    Check(value == actual_animator && hash == 93 && layer == expected_layer && blend == expected_blend &&
-          start == expected_start && progress == 0);
+    Check(value == actual_animator && (hash == 71 || hash == 93) && layer == expected_layer &&
+          blend == expected_blend && start == expected_start && progress == 0);
     ++plays;
+    ++crossfades;
 }
 void __fastcall StateInfo(void* value, int layer, int index, unsigned char* bytes, void*) {
     Check(value == actual_animator && (layer == 0 || layer == 3 || (auto_layers && layer == expected_layer)) &&
@@ -318,6 +321,70 @@ void TestActionPlayback() {
     Check(playback.Close(foreign) && roots.empty());
     api::TrackedEntities().Forget(token);
     token = api::TrackedEntities().Track(own);
+    {
+        framework::ActionPlayback packaged(token, owner_world, animations(token));
+        active = &packaged;
+        auto definition = std::make_shared<framework::NpcActionPackage>();
+        definition->id = "test.package";
+        definition->actions["wave"] = {{"Wave", "Common/Wave", "Common/WaveLoop", {}}, "Wave"};
+        framework::NpcMotion logical;
+        logical.package = framework::NpcPackageSelection{"test.package", "wave"};
+        logical.definition = definition;
+        unsigned directory_reads = 0;
+        bool cancel_during_read = false, resource_mismatch = false;
+        packaged.ConfigureNpcMotions([&](void* component) {
+            Check(component == &style);
+            ++directory_reads;
+            if (cancel_during_read) packaged.CancelPending();
+            api::NpcMotionSources source;
+            api::NpcMotionRow row;
+            row.id = 912; row.indexed_name = "Wave";
+            row.start_path = {true, resource_mismatch ? "Other/Wave" : "Common/Wave", {}};
+            row.loop_path = {true, "Common/WaveLoop", {}};
+            source.index.motions.rows.push_back(row); source.motions.push_back(row);
+            row.id = 913; row.indexed_name = "WaveAS";
+            row.start_path = {true, "Common/WaveAS", {}};
+            row.loop_path = {true, "Common/StandBy", {}};
+            source.index.motions.rows.push_back(row); source.motions.push_back(row);
+            return source;
+        });
+        const auto before_package = npc_plays;
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(npc_plays == before_package + 2 && directory_reads == 1 &&
+              packaged.Status().last->resolved_npc_motion == 912 &&
+              std::get<framework::NpcMotion>(packaged.Status().last->request).id == 0);
+        packaged.InvalidateNpcMotionSource();
+        resource_mismatch = true;
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(directory_reads == 2 && npc_plays == before_package + 2);
+        resource_mismatch = false;
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(directory_reads == 3 && npc_plays == before_package + 3); // later explicit call refreshes failed data
+        packaged.SetPresentationDomain(true);
+        packaged.SetPresentationDomain(false);
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(directory_reads == 4 && npc_plays == before_package + 4);
+        packaged.InvalidateNpcMotionSource(); cancel_during_read = true;
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(npc_plays == before_package + 4 && packaged.Status().last->outcome == framework::ActionOutcome::Cancelled);
+        cancel_during_read = false;
+        definition->actions["wave"].ending = framework::NpcActionPhase{"WaveAS", "Common/WaveAS", "Common/StandBy", {}};
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(packaged.Status().last->resolved_npc_motion == 912 && !packaged.Status().last->npc_ending);
+        expected_npc = 913;
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(packaged.Status().last->outcome == framework::ActionOutcome::Returned &&
+              packaged.Status().last->resolved_npc_motion == 913 && packaged.Status().last->npc_ending);
+        expected_npc = 912;
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(packaged.Status().last->resolved_npc_motion == 912 && !packaged.Status().last->npc_ending);
+        packaged.Queue(framework::NpcMotion{912}); packaged.Service(active_frame, true, objects);
+        packaged.Queue(logical); packaged.Service(active_frame, true, objects);
+        Check(packaged.Status().last->resolved_npc_motion == 912 && !packaged.Status().last->npc_ending);
+        Check(packaged.Close(active_frame) && roots.empty());
+        npc_plays = before_package; // other fixture cases retain their independent counters
+    }
     actions.resolve_hash = M(ResolveName);
     api::ComponentConfigMethods text_methods;
     text_methods.string_length = M(NameLength);
@@ -1336,6 +1403,20 @@ void TestActionPlayback() {
     }
     auto_layers = false;
     expected_layer = 0;
+    {
+        token = api::TrackedEntities().Track(own);
+        framework::ActionPlayback smooth(token, owner_world, animations(token));
+        active = &smooth;
+        expected_blend = 0.2f;
+        const auto fades_before = crossfades;
+        smooth.Queue(framework::AnimatorState{"待机", 0, 0, false, 0.2f});
+        ++active_frame.sequence;
+        smooth.Service(active_frame, true, objects);
+        Check(smooth.Status().last->outcome == framework::ActionOutcome::Returned && crossfades == fades_before + 1);
+        Check(smooth.Close(active_frame) && roots.empty());
+        api::TrackedEntities().Forget(token);
+        expected_blend = 0;
+    }
     std::cout << "Action playback passed: owned lookup, queued replacement, readiness, three official paths, current "
                  "state membership, no replay after faults, disposal isolation; local only.\n";
 }

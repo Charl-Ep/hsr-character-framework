@@ -19,6 +19,7 @@ struct HandoffServices {
     std::function<bool(api::EntityOrigin)> prepare_model_change;
     ActionPlayback::VoiceFactory voice;
     ActionPlayback::ReadyVoice ready_voice;
+    ActionPlayback::ClipPlaybackDriver clip_driver;
 };
 // Coordinates actual consumers, not a visual/gameplay state-machine emulator.
 // One retained exploration baseline + an optional alternate profile. Sources/catalog
@@ -26,10 +27,17 @@ struct HandoffServices {
 // Owns action playback. All operations run on the official world thread.
 class ModelActionHandoff {
   public:
+    void ConfigureNpcMotions(std::function<api::NpcMotionSources(void*)> read) {
+        actions_.ConfigureNpcMotions(std::move(read));
+    }
+    void InvalidateNpcMotionSource() { actions_.InvalidateNpcMotionSource(); }
+    void UseIndependentClips() { actions_.UseIndependentClips(); }
+    void ConfigureClipCues(NpcActionTransitions transitions);
     ModelActionHandoff(CharacterInstance& character, api::EntityToken owner, api::GameWorld* world,
                        std::unique_ptr<api::ModelProfileRequest> request, HandoffServices services,
                        DomainControllers controllers = {}, std::string alternate_initial_state = {},
-                       std::uint32_t voice_avatar = 0, std::string voice_source = {});
+                       std::uint32_t voice_avatar = 0, std::string voice_source = {},
+                       std::optional<ActionDomain> fixed_domain = {});
     std::uint64_t Queue(ActionDomain domain, ActionRequest action);
     void Remove(); // data-only; no game call
     void Service(const api::WorldFrame& frame, AppearanceServices appearance, api::AnimationInputTypes types);
@@ -41,6 +49,12 @@ class ModelActionHandoff {
     }
     const ActionPlaybackStatus& Playback() const {
         return actions_.Status();
+    }
+    std::optional<ActionPlayback::ActiveClipProgress> ClipProgress() const {
+        return actions_.ClipProgress();
+    }
+    bool ActiveClipAllowsLookAt() const {
+        return actions_.ActiveClipAllowsLookAt();
     }
     ActionExecutionStatus ActionStatus(std::uint64_t request) const;
     api::Observed<bool> InspectState(void* animator, const std::string& name, int layer,
@@ -101,6 +115,7 @@ class ModelActionHandoff {
     void UpdateTransitionStatus();
     void ObserveActionOutput();
     bool VisualReady(ActionDomain domain) const;
+    bool ModelAvailable(ActionDomain domain) const;
     void Fail(std::string message);
     void Finish(const api::WorldFrame& frame, AppearanceServices appearance, api::AnimationInputTypes types);
     struct Intent {
@@ -119,6 +134,7 @@ class ModelActionHandoff {
     std::optional<Intent> desired_, active_;
     bool busy_ = false, removing_ = false;
     std::string initial_state_name_;
+    std::optional<ActionDomain> fixed_domain_;
     bool initial_requested_ = false;
     HandoffStatus status_;
     std::optional<VisualProgramSnapshot> visual_restore_;

@@ -201,6 +201,18 @@ void TestTaskInputDraft() {
     listed.query = {TaskAvailability::Unavailable, {}, {{TaskReasonKind::MissingInput, "Target", "absent"}}};
     check(visible(listed, ActionView::Battle)); // inputs can be supplied with the row settings
     {
+        CharacterTaskEntry move_row;
+        move_row.kind = CharacterTaskKind::Npc;
+        move_row.domain = ActionDomain::Exploration;
+        move_row.label = "RunStop_R";
+        move_row.query = {};
+        check(!ui::ActionVisible(move_row, true, ActionView::Exploration, false, false));
+        check(!ui::ActionVisible(move_row, false, ActionView::Exploration, false, false));
+        move_row.label = "Talk01";
+        check(ui::ActionVisible(move_row, true, ActionView::Exploration, false, false));
+        check(ui::ActionVisible(move_row, false, ActionView::Exploration, false, false));
+    }
+    {
         ui::ActionVariantSettings variants;
         CharacterTaskEntry row;
         row.kind = CharacterTaskKind::Reaction;

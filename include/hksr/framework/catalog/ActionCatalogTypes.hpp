@@ -32,8 +32,8 @@ struct ActionProposal {
     // model state; this catalog doesn't execute skills or infer transitions.
     ActionRequest Request() const {
         if (domain == ActionDomain::Exploration)
-            return AnimatorState{state, 0, 0, true};
-        return FreeStyleState{state, 0, 0, retirements, false, true};
+            return AnimatorState{state, 0, 0, true, 0.2f};
+        return FreeStyleState{state, 0.15f, 0, retirements, false, true};
     }
 };
 struct ActionDocumentStatus {

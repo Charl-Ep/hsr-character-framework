@@ -7,6 +7,48 @@
 #include <stdexcept>
 
 namespace hksr::framework {
+std::vector<std::string> AssetRendererRoles(const AssetManifest &in) {
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    const auto add = [&](const std::string &role) {
+        if (role.empty() || role.find('\0') != std::string::npos || !seen.insert(role).second)
+            throw std::invalid_argument("renderer role missing/duplicate");
+        out.push_back(role);
+    };
+    for (const auto &mesh : in.meshes)
+        add(mesh.renderer);
+    for (const auto &role : in.material_only_roles)
+        add(role.renderer);
+    if (out.empty())
+        throw std::invalid_argument("external asset package has no roles");
+    return out;
+}
+std::vector<MaterialSlotSource> MaterialSlots(const AssetManifest &in) {
+    AssetRendererRoles(in);
+    std::vector<MaterialSlotSource> out;
+    for (std::size_t role = 0; role < in.meshes.size(); ++role) {
+        const auto &mesh = in.meshes[role];
+        if (mesh.submeshes.empty() || (!mesh.material_template_slots.empty() &&
+                                       mesh.material_template_slots.size() != mesh.submeshes.size()))
+            throw std::invalid_argument("material template mapping must match output submeshes");
+        for (std::size_t slot = 0; slot < mesh.submeshes.size(); ++slot)
+            out.push_back({role, slot, role,
+                           mesh.material_template_slots.empty() ? slot : mesh.material_template_slots[slot]});
+    }
+    for (std::size_t i = 0; i < in.material_only_roles.size(); ++i) {
+        const auto &material = in.material_only_roles[i];
+        if (material.slots.empty())
+            throw std::invalid_argument("material-only slots are empty");
+        std::set<std::uint32_t> seen;
+        for (auto slot : material.slots) {
+            if (!seen.insert(slot).second)
+                throw std::invalid_argument("material-only slot duplicated");
+            const auto role = in.meshes.size() + i;
+            out.push_back({role, slot, role, slot});
+        }
+    }
+    return out;
+}
 namespace {
 void Need(bool value, const char* message) {
     if (!value)
@@ -23,7 +65,7 @@ template <class T> std::vector<T> Read(const std::filesystem::path& file, std::s
         throw std::runtime_error("mesh channel read: " + file.u8string());
     return output;
 }
-}
+} // namespace
 MeshData LoadMeshData(const std::filesystem::path& asset_root, const MeshDescription& mesh) {
     static_assert(sizeof(BoneWeights) == 32 && sizeof(float) == 4);
     // Keep the loader usable directly by a runtime, not only via JSON parsing.
@@ -83,4 +125,4 @@ void ValidateMeshData(const MeshDescription& mesh, const MeshData& out) {
     finite(out.uv1);
     finite(out.bindposes);
 }
-}
+} // namespace hksr::framework

@@ -27,7 +27,7 @@ Release requires an SDK using `/MD` and iterator debug level 0; Debug requires `
 
 ## Development build
 
-Configure a separate build directory with `HKSR_DEVELOPMENT=ON` to enable the command mailbox and optional observation bridge. The external `Hksr.RuntimeInspection.dll` can receive model observations when loaded after Framework.
+Configure a separate build directory with `HKSR_DEVELOPMENT=ON` to enable the local development command mailbox and optional observation bridge (`Hksr::DevelopmentObservation`). Product builds omit development control and observation surfaces.
 
 Configure [HTTP/SSE](docs/http-api.md#enable-the-listener) separately; it is disabled by default.
 

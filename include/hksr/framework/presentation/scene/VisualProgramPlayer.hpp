@@ -24,6 +24,7 @@ class TaskContextRegistry;
 struct VisualProgramServices {
     std::uint64_t character = 0; // stable Framework ID, not an engine generation
     std::shared_ptr<TaskContextRegistry> task_contexts;
+    std::shared_ptr<const TaskParticipantWatcher> participant_watcher;
     // Capture participant generations once; the returned check performs no
     // native calls and never retargets a recreated character implicitly.
     std::function<std::function<bool()>(const VisualContextBinding&)> bind_participants;

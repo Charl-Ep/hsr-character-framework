@@ -141,6 +141,7 @@ void TestMaterialObjects();
 void TestMeshObjects(int argc, char** argv);
 void TestReferenceArrays();
 void TestModelAssets();
+void TestSegmentContact();
 void TestModelTargets();
 void TestPrivateVisuals();
 void TestAppearanceInputs();
@@ -279,6 +280,7 @@ int main(int argc, char** argv) try {
     RunTest("TestPrivateVisuals", TestPrivateVisuals);
     RunTest("TestModelTargets", TestModelTargets);
     RunTest("TestModelAssets", TestModelAssets);
+    RunTest("TestSegmentContact", TestSegmentContact);
     RunTest("TestReferenceArrays", TestReferenceArrays);
     RunTest("TestMeshObjects", [&] { TestMeshObjects(argc, argv); });
     RunTest("TestMaterialObjects", TestMaterialObjects);
@@ -286,10 +288,12 @@ int main(int argc, char** argv) try {
     Resolver resolver;
     const auto renderers = ResolveRendererMethods(resolver);
     const ReferenceMethods references{M(Retain), M(Target), M(Free), {}, {}};
+    const RendererAccess renderer_access(renderers);
+    const auto object_resources = std::make_shared<UnityObjectResources>(references, UnityLifetimeMethods{});
     const std::vector<RendererOverride> input{{&first, &external_mesh, &external_materials},
                                               {&second, &external_mesh, &external_materials}};
     {
-        RendererBindings failed(TestModelServices(references, {}, renderers));
+        RendererBindings failed(renderer_access, object_resources);
         getter_fault = true;
         const auto prepared = failed.Prepare(input);
         Check(!prepared.complete && assignments == 0);
@@ -297,7 +301,7 @@ int main(int argc, char** argv) try {
         Check(failed.Close().complete && roots.empty());
     }
     {
-        RendererBindings partial(TestModelServices(references, {}, renderers));
+        RendererBindings partial(renderer_access, object_resources);
         Check(partial.Prepare(input).complete && assignments == 0);
         setter_fault = true;
         Check(!partial.Apply().complete);
@@ -307,9 +311,9 @@ int main(int argc, char** argv) try {
         Check(partial.Close().complete && roots.empty());
     }
     {
-        RendererBindings live(TestModelServices(references, {}, renderers));
+        RendererBindings live(renderer_access, object_resources);
         bindings = &live;
-        InstallModelReleaseHooks(resolver);
+        BindModelReleaseHooks(resolver);
         auto* model = reinterpret_cast<CharacterModelComponent*>(&model_storage);
         const auto token = RegisterModelRelease(model, {Before, Failure, nullptr});
         auto skinned = input;
@@ -326,7 +330,7 @@ int main(int argc, char** argv) try {
         bindings = nullptr;
     }
     {
-        RendererBindings partial_bones(TestModelServices(references, {}, renderers));
+        RendererBindings partial_bones(renderer_access, object_resources);
         Check(partial_bones.Prepare({{&first, &external_mesh, &external_materials, &external_bones}}).complete);
         bone_fault = true;
         Check(!partial_bones.Apply().complete);
@@ -337,13 +341,13 @@ int main(int argc, char** argv) try {
     }
     {
         first.mesh = nullptr;
-        RendererBindings nullable(TestModelServices(references, {}, renderers));
+        RendererBindings nullable(renderer_access, object_resources);
         Check(nullable.Prepare({input.front()}).complete && nullable.Apply().complete && nullable.Close().complete);
         Check(first.mesh == nullptr && roots.empty());
         first.mesh = &original_mesh;
     }
     {
-        RendererBindings uncertain(TestModelServices(references, {}, renderers));
+        RendererBindings uncertain(renderer_access, object_resources);
         Check(uncertain.Prepare({input.front()}).complete && uncertain.Apply().complete);
         restore_fault = true;
         Check(!uncertain.BeforeModelRelease().complete);

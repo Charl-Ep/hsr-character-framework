@@ -1,8 +1,29 @@
 #pragma once
 #include "TaskInputDraft.hpp"
+#include <hksr/framework/character/LocomotionActionFilter.hpp>
 
 namespace hksr::framework::ui {
 enum class ActionView { Exploration, Battle, Preview };
+
+inline bool IsExplorationLocomotionEntry(const CharacterTaskEntry& entry) {
+    if (entry.domain != ActionDomain::Exploration)
+        return false;
+    if (IsLocomotionPrimitiveName(entry.label))
+        return true;
+    if (const auto* command = std::get_if<SelectCharacterAction>(&entry.command)) {
+        if (const auto* npc = std::get_if<NpcMotion>(&command->action.request); npc && npc->package)
+            return IsLocomotionPrimitiveName(npc->package->action_key);
+        if (const auto* free_state = std::get_if<FreeStyleState>(&command->action.request))
+            return IsLocomotionPrimitiveName(free_state->name);
+        if (const auto* anim = std::get_if<AnimatorState>(&command->action.request))
+            return IsLocomotionPrimitiveName(anim->name);
+    }
+    if (const auto* catalog = std::get_if<SelectCatalogAction>(&entry.command)) {
+        if (const auto* configured = std::get_if<ConfiguredActionKey>(&catalog->action.key))
+            return IsLocomotionPrimitiveName(configured->state);
+    }
+    return false;
+}
 
 inline bool TaskInputChoiceVisible(const TaskInputChoice& choice, bool technical) {
     return technical || !choice.diagnostic;
@@ -40,6 +61,9 @@ inline bool ActionCanRequest(const CharacterTaskEntry& entry) {
 }
 
 inline std::string ActionRowIdentity(const CharacterTaskEntry& entry) {
+    if (const auto* command = std::get_if<SelectCharacterAction>(&entry.command))
+        if (const auto* npc = std::get_if<NpcMotion>(&command->action.request); npc && npc->package)
+            return "npc-package/" + npc->package->package_id + "/" + npc->package->action_key;
     if (const auto* command = std::get_if<ControlCharacterTask>(&entry.command); command && command->input.selection)
         return command->input.selection->task.catalog + "/" + command->input.selection->task.name;
     auto identity = std::to_string(static_cast<int>(entry.kind)) + "/" +
@@ -71,6 +95,8 @@ inline bool ActionVisible(const CharacterTaskEntry& entry, bool npc, ActionView 
                                                                                : ActionDomain::Battle))
             return false;
     }
+    if ((npc || view == ActionView::Exploration) && view != ActionView::Preview && IsExplorationLocomotionEntry(entry))
+        return false;
     if (ActionCanRequest(entry) || (development && show_unavailable))
         return true;
     for (const auto& variant : entry.variants) {

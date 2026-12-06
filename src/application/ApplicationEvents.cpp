@@ -32,19 +32,37 @@ bool Equal(const CharacterPlacement& a, const CharacterPlacement& b) {
 bool Equal(const LookIntent& a, const LookIntent& b) {
     return a.mode == b.mode && a.target == b.target && Equal(a.point, b.point) && Equal(a.max_distance, b.max_distance);
 }
+bool Equal(const FollowStatus& a, const FollowStatus& b) {
+    return a.intent == b.intent && a.effective_policy == b.effective_policy &&
+           std::tie(a.backend, a.phase, a.gait, a.attached_navigation, a.on_navmesh, a.formation_id, a.assigned_slot,
+                    a.notice, a.error) ==
+               std::tie(b.backend, b.phase, b.gait, b.attached_navigation, b.on_navmesh, b.formation_id,
+                        b.assigned_slot, b.notice, b.error);
+}
 bool Equal(const ActionReceipt& a, const ActionReceipt& b) {
     // The immutable request belongs to serial within the creation epoch. Never
     // compare or traverse its configuration graph/shared resource payloads.
-    return std::tie(a.serial, a.outcome, a.detail) == std::tie(b.serial, b.outcome, b.detail) &&
+    return std::tie(a.serial, a.outcome, a.detail, a.resolved_npc_motion) ==
+               std::tie(b.serial, b.outcome, b.detail, b.resolved_npc_motion) &&
            Equal(a.hash, b.hash) && Equal(a.has_state, b.has_state) && Equal(a.initialized, b.initialized) &&
            Equal(a.call, b.call);
 }
-bool Equal(const CharacterPackage& a, const CharacterPackage& b) {
-    return std::tie(a.id, a.display_name, a.npc_id, a.source, a.avatar_id) ==
-               std::tie(b.id, b.display_name, b.npc_id, b.source, b.avatar_id) &&
-           Optional(a.appearance, b.appearance, [](const auto& x, const auto& y) {
-               return std::tie(x.template_prefab, x.asset_directory, x.character_config, x.weapon_config, x.shapes) ==
-                      std::tie(y.template_prefab, y.asset_directory, y.character_config, y.weapon_config, y.shapes);
+bool Equal(const CharacterPackage &a, const CharacterPackage &b) {
+    return std::tie(a.id, a.display_name, a.npc_id, a.source, a.avatar_id, a.action_packages, a.action_packages_set,
+                    a.actions_file, a.carrier, a.archetype, a.expression_profile) ==
+               std::tie(b.id, b.display_name, b.npc_id, b.source, b.avatar_id, b.action_packages, b.action_packages_set,
+                        b.actions_file, b.carrier, b.archetype, b.expression_profile) &&
+           Optional(a.direct_visual, b.direct_visual, [](const auto &x, const auto &y) {
+               return x.freestyle_character == y.freestyle_character && x.freestyle_config == y.freestyle_config;
+           }) && Optional(a.appearance, b.appearance, [](const auto &x, const auto &y) {
+               return std::tie(x.template_prefab, x.asset_directory, x.character_config, x.weapon_config,
+                               x.shapes, x.visual_root) == std::tie(y.template_prefab, y.asset_directory,
+                                                                    y.character_config, y.weapon_config,
+                                                                    y.shapes, y.visual_root) &&
+                      Optional(x.body_collider, y.body_collider, [](const auto& left, const auto& right) {
+                          return Equal(left.center, right.center) && Equal(left.radius, right.radius) &&
+                                 Equal(left.height, right.height);
+                      });
            });
 }
 bool Equal(const TaskQueryResult& a, const TaskQueryResult& b) {
@@ -113,7 +131,24 @@ bool Equal(const TaskControlResult& a, const TaskControlResult& b) {
     }
     return true;
 }
-bool Equal(const SceneCharacterStatus& a, const SceneCharacterStatus& b) {
+bool Equal(const SceneCharacterStatus &a, const SceneCharacterStatus &b) {
+    if (!Optional(a.expression, b.expression, [](const auto &x, const auto &y) {
+            if (std::tie(x.revision, x.applied_revision, x.requested_pose, x.requested_default, x.closing,
+                         x.closed) != std::tie(y.revision, y.applied_revision, y.requested_pose,
+                                               y.requested_default, y.closing, y.closed))
+                return false;
+            if (std::tie(x.native.phase, x.native.available_poses, x.native.errors, x.native.pending_models,
+                         x.native.native_attempted, x.native.native_returned) !=
+                std::tie(y.native.phase, y.native.available_poses, y.native.errors, y.native.pending_models,
+                         y.native.native_attempted, y.native.native_returned))
+                return false;
+            return x.choices.size() == y.choices.size() &&
+                   std::equal(x.choices.begin(), x.choices.end(), y.choices.begin(),
+                              [](const auto &p, const auto &q) {
+                                  return p.id == q.id && p.display_name == q.display_name;
+                              });
+        }))
+        return false;
     if (a.task_catalog != b.task_catalog || a.task_catalog_revision != b.task_catalog_revision)
         return false;
     if (bool(a.tasks) != bool(b.tasks) ||
@@ -140,7 +175,10 @@ bool Equal(const SceneCharacterStatus& a, const SceneCharacterStatus& b) {
                                                   b.pending_inputs, b.scene, b.error, b.look_support,
                                                   b.battle_idle_state))
         return false;
-    if (!Equal(a.package, b.package) || !Equal(a.placement, b.placement) || !Equal(a.look, b.look))
+    if (a.npc_action_library != b.npc_action_library || a.local_actions_id != b.local_actions_id ||
+        a.action_package_errors != b.action_package_errors ||
+        !Equal(a.package, b.package) || !Equal(a.placement, b.placement) || !Equal(a.look, b.look) ||
+        !Equal(a.follow, b.follow))
         return false;
     if (!Optional(a.action, b.action, [](const auto& x, const auto& y) {
             return std::tie(x.id, x.creation, x.phase, x.outcome, x.detail) ==
@@ -238,8 +276,12 @@ bool ApplicationEvents::Publish(const ApplicationSnapshot& previous, const Appli
     ApplicationChange change;
     change.runtime =
         std::tie(previous.prepared, previous.closing, previous.closed, previous.map_error, previous.binding_errors,
-                 previous.camera_presentations) != std::tie(next.prepared, next.closing, next.closed, next.map_error,
-                                                            next.binding_errors, next.camera_presentations) ||
+                 previous.camera_presentations, previous.global_follow_policy_revision,
+                 previous.follow_formations_revision) !=
+            std::tie(next.prepared, next.closing, next.closed, next.map_error, next.binding_errors,
+                     next.camera_presentations, next.global_follow_policy_revision, next.follow_formations_revision) ||
+        previous.global_follow_policy != next.global_follow_policy ||
+        previous.follow_formations != next.follow_formations ||
         !Optional(previous.scene, next.scene,
                   [](const auto& a, const auto& b) { return a.key == b.key && a.incarnation == b.incarnation; });
     change.runtime = change.runtime || previous.layouts.sequence != next.layouts.sequence ||

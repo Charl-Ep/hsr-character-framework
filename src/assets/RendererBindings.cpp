@@ -19,23 +19,23 @@ enum Slot : std::size_t {
 struct Binding {
     BindingReceipt receipt;
     std::array<Root, Count> roots{};
+    bool write_mesh = true, write_materials = true;
 };
 }
 struct RendererBindings::State {
-    std::shared_ptr<const api::ModelServices> services;
-    const api::RendererAccess& access;
+    api::RendererAccess access;
+    std::shared_ptr<const api::UnityObjectResources> objects;
     std::unique_ptr<api::ManagedRoots> roots;
     std::vector<Root> all_roots;
     std::vector<Binding> bindings;
     bool prepared = false, started = false, applied = false, closing = false;
     bool release_boundary_seen = false;
     bool bone_methods = false;
-    explicit State(std::shared_ptr<const api::ModelServices> input)
-        : services(std::move(input)), access(services->Renderers()), roots(services->CreateRoots()),
-          bone_methods(services->CanOverrideBones()) {
-        if (!services->CanOverrideMeshAndMaterials())
-            throw std::invalid_argument("renderer overrides require paired read and restore methods");
-    }
+    bool mesh_methods = false, material_methods = false;
+    State(api::RendererAccess renderer, std::shared_ptr<const api::UnityObjectResources> resources)
+        : access(std::move(renderer)), objects(std::move(resources)), roots(objects->CreateRoots()),
+          bone_methods(access.CanOverrideBones()), mesh_methods(access.CanOverrideMesh()),
+          material_methods(access.CanOverrideMaterials()) {}
     Root Keep(void* object) {
         if (!object)
             return 0; // null mesh is a valid original reference
@@ -56,8 +56,8 @@ struct RendererBindings::State {
         return target.object;
     }
 };
-RendererBindings::RendererBindings(std::shared_ptr<const api::ModelServices> services)
-    : state_(std::make_unique<State>(std::move(services))) {}
+RendererBindings::RendererBindings(api::RendererAccess renderer, std::shared_ptr<const api::UnityObjectResources> objects)
+    : state_(std::make_unique<State>(std::move(renderer), std::move(objects))) {}
 RendererBindings::~RendererBindings() = default;
 BindingResult RendererBindings::Prepare(const std::vector<RendererOverride>& replacements) {
     if (state_->started)
@@ -67,28 +67,40 @@ BindingResult RendererBindings::Prepare(const std::vector<RendererOverride>& rep
     std::set<void*> seen;
     // Validate identities before any engine side effect. This is an ownership
     // requirement, not a gate on unrelated roles or experimental observations.
-    for (const auto& input : replacements) {
-        if (!input.renderer || !seen.insert(input.renderer).second || !input.materials)
+    for (const auto &input : replacements) {
+        if (!input.renderer || !seen.insert(input.renderer).second ||
+            (input.write_materials && !input.materials) || (!input.write_mesh && !input.write_materials) ||
+            (!input.write_mesh && input.bones))
             throw std::invalid_argument("renderer overrides require unique renderers and material arrays");
+        if ((input.write_mesh && !state_->mesh_methods) ||
+            (input.write_materials && !state_->material_methods))
+            throw std::invalid_argument("requested renderer fields require paired read/restore methods");
     }
     state_->bindings.resize(replacements.size());
     for (std::size_t i = 0; i < replacements.size(); ++i) {
         auto& binding = state_->bindings[i];
         auto& receipt = binding.receipt;
         receipt.index = i;
-        const auto& input = replacements[i];
+        const auto &input = replacements[i];
+        binding.write_mesh = input.write_mesh;
+        binding.write_materials = input.write_materials;
         try {
             binding.roots[Renderer] = state_->Keep(input.renderer);
-            receipt.original_mesh = state_->access.Mesh(state_->Target(binding.roots[Renderer]));
-            if (!receipt.original_mesh.call.returned)
-                throw std::runtime_error("read original mesh failed");
-            binding.roots[OriginalMesh] = state_->Keep(receipt.original_mesh.object);
-            receipt.original_materials = state_->access.Materials(state_->Target(binding.roots[Renderer]));
-            if (!receipt.original_materials.call.returned || !receipt.original_materials.object)
-                throw std::runtime_error("read original material array failed");
-            binding.roots[OriginalMaterials] = state_->Keep(receipt.original_materials.object);
-            binding.roots[NewMesh] = state_->Keep(input.mesh);
-            binding.roots[NewMaterials] = state_->Keep(input.materials);
+            if (input.write_mesh) {
+                receipt.original_mesh = state_->access.Mesh(state_->Target(binding.roots[Renderer]));
+                if (!receipt.original_mesh.call.returned)
+                    throw std::runtime_error("read original mesh failed");
+                binding.roots[OriginalMesh] = state_->Keep(receipt.original_mesh.object);
+                binding.roots[NewMesh] = state_->Keep(input.mesh);
+            }
+            if (input.write_materials) {
+                receipt.original_materials =
+                    state_->access.Materials(state_->Target(binding.roots[Renderer]));
+                if (!receipt.original_materials.call.returned || !receipt.original_materials.object)
+                    throw std::runtime_error("read original material array failed");
+                binding.roots[OriginalMaterials] = state_->Keep(receipt.original_materials.object);
+                binding.roots[NewMaterials] = state_->Keep(input.materials);
+            }
             if (input.bones) {
                 if (!state_->bone_methods)
                     throw std::runtime_error("bone override requires paired read/restore methods");
@@ -98,7 +110,7 @@ BindingResult RendererBindings::Prepare(const std::vector<RendererOverride>& rep
                 binding.roots[OriginalBones] = state_->Keep(receipt.original_bones.object);
                 binding.roots[NewBones] = state_->Keep(input.bones);
             }
-        } catch (const std::exception& error) {
+        } catch (const std::exception &error) {
             result.errors.push_back(std::to_string(i) + ": " + error.what());
         }
     }
@@ -121,14 +133,18 @@ BindingResult RendererBindings::Apply() {
             auto* mesh = state_->Target(binding.roots[NewMesh]);
             auto* materials = state_->Target(binding.roots[NewMaterials]);
             // A throwing setter may already have written. Include it in rollback.
-            receipt.mesh_written = true;
-            receipt.mesh_restored = false;
-            receipt.apply_mesh = state_->access.SetMesh(renderer, mesh);
+            if (binding.write_mesh) {
+                receipt.mesh_written = true;
+                receipt.mesh_restored = false;
+                receipt.apply_mesh = state_->access.SetMesh(renderer, mesh);
+            }
             if (state_->closing)
                 throw std::runtime_error("model ended during mesh publication");
-            receipt.materials_written = true;
-            receipt.materials_restored = false;
-            receipt.apply_materials = state_->access.SetMaterials(renderer, materials);
+            if (binding.write_materials) {
+                receipt.materials_written = true;
+                receipt.materials_restored = false;
+                receipt.apply_materials = state_->access.SetMaterials(renderer, materials);
+            }
             if (state_->closing)
                 throw std::runtime_error("model ended during material publication");
             if (binding.roots[NewBones]) {
@@ -141,7 +157,8 @@ BindingResult RendererBindings::Apply() {
                 if (!receipt.apply_bones.returned)
                     throw std::runtime_error("bone assignment failed");
             }
-            if (!receipt.apply_mesh.returned || !receipt.apply_materials.returned)
+            if ((binding.write_mesh && !receipt.apply_mesh.returned) ||
+                (binding.write_materials && !receipt.apply_materials.returned))
                 throw std::runtime_error("renderer assignment failed");
         } catch (const std::exception& error) {
             result.errors.push_back(std::to_string(receipt.index) + ": " + error.what());
@@ -238,7 +255,7 @@ BindingResult RendererBindings::ObserveReleasedRenderers() {
             (receipt.mesh_restored && receipt.materials_restored && receipt.bones_restored))
             continue;
         try {
-            receipt.renderer_alive = state_->services->Alive(state_->Target(binding.roots[Renderer]));
+            receipt.renderer_alive = state_->objects->Alive(state_->Target(binding.roots[Renderer]));
             if (receipt.renderer_alive.read.returned && !receipt.renderer_alive.value)
                 receipt.renderer_destroyed = true;
             else

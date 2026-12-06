@@ -1,4 +1,5 @@
 #include <hksr/framework/character/CharacterSession.hpp>
+#include <hksr/framework/catalog/CatalogBrowser.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramLibrary.hpp>
 #include <stdexcept>
 
@@ -14,6 +15,14 @@ CharacterPlan CharacterPlan::FromPrepared(const PreparedSource& source, std::sha
     out.skin = source.skin;
     out.npc_look_source = std::move(look_source);
     out.alternate = summary.presentation;
+    out.expression_profile = summary.expression_profile;
+    out.direct_visual = out.package.direct_visual;
+    if (out.package.direct_visual)
+        out.alternate.reset();
+    if (out.package.appearance)
+        out.visual_root = out.package.appearance->visual_root == AppearanceRoot::Prefab
+                              ? VisualRoot::Prefab
+                              : VisualRoot::UniqueAnimator;
     if (out.package.appearance && !out.package.appearance->character_config.empty())
         out.action_sources.push_back(
             {ActionDomain::Exploration, {api::ActionConfigKind::Adventure, out.package.appearance->character_config}});
@@ -23,14 +32,24 @@ CharacterPlan CharacterPlan::FromPrepared(const PreparedSource& source, std::sha
              {api::ActionConfigKind::Battle, summary.battle.candidates.front().character_config}});
     return out;
 }
-CharacterSession::CharacterSession(api::GameWorld* world, CharacterPlan plan, CharacterSessionServices services,
-                                    CharacterRestoreState restore, VisualProgramBindings bindings)
-    : world_(world), plan_(std::move(plan)), services_(std::move(services)), program_bindings_(std::move(bindings)),
-      playback_rate_(restore.playback_rate), restore_(std::move(restore)),
-      character_(world, plan_.package, plan_.payload, plan_.npc_look_source, services_.character, services_.events,
-                 plan_.visual_root, plan_.skin) {
+CharacterPlan CharacterPlan::FromPrepared(const PreparedSourceRequest& source,
+                                          std::shared_ptr<const ModelAssetInput> payload, std::string look_source) {
+    auto plan = FromPrepared(source.prepared, std::move(payload), std::move(look_source));
+    plan.source_intent = source.intent;
+    return plan;
+}
+CharacterSession::CharacterSession(api::GameWorld *world, CharacterPlan plan,
+                                   CharacterSessionServices services, CharacterRestoreState restore,
+                                   VisualProgramBindings bindings)
+    : world_(world), plan_(std::move(plan)), services_(std::move(services)),
+      program_bindings_(std::move(bindings)), playback_rate_(restore.playback_rate),
+      restore_(std::move(restore)), character_(world, plan_.package, plan_.payload, plan_.npc_look_source,
+                                               services_.character, services_.events, plan_.visual_root,
+                                               plan_.skin, plan_.expression_profile, plan_.expression_error) {
     if (playback_rate_ != 1 && playback_rate_ != 2)
         throw std::invalid_argument("playback rate must be 1 or 2");
+    if (restore_ && restore_->expression_selection)
+        character_.RestoreExpression(*restore_->expression_selection);
     // Capture factory-created model/consumer inputs before private Art or
     // supplemental events mutate them. Without an alternate source no capture
     // is needed and none of its APIs become exploration prerequisites.
@@ -41,13 +60,16 @@ void CharacterSession::Create(const api::NpcCreateInput& input) {
     if (status_.phase != SessionPhase::NotCreated || removing_)
         throw std::logic_error("session creation epoch is single-use");
     character_.Create(input);
+    AdoptCreatedActor("NPC creation did not produce a live owned result");
+}
+void CharacterSession::AdoptCreatedActor(const char* error) {
     status_.phase = SessionPhase::PreparingBaseline;
     for (const auto& receipt : character_.Creation().entities)
         if (receipt.token.entity == character_.Creation().factory.entity && !receipt.disposed)
             owner_ = receipt.token;
     if (!character_.Creation().create_returned || !owner_.entity || character_.Creation().removal_requested) {
         status_.phase = SessionPhase::Failed;
-        status_.errors.push_back("NPC creation did not produce a live owned result");
+        status_.errors.push_back(error);
         const auto& errors = character_.Creation().errors;
         status_.errors.insert(status_.errors.end(), errors.begin(), errors.end());
         Remove();
@@ -86,17 +108,25 @@ void CharacterSession::Create(const api::StoryCreateInput& input) {
     if (status_.phase != SessionPhase::NotCreated || removing_)
         throw std::logic_error("session creation epoch is single-use");
     character_.Create(input);
-    status_.phase = SessionPhase::PreparingBaseline;
-    for (const auto& receipt : character_.Creation().entities)
-        if (receipt.token.entity == character_.Creation().factory.entity && !receipt.disposed)
-            owner_ = receipt.token;
-    if (!character_.Creation().create_returned || !owner_.entity || character_.Creation().removal_requested) {
-        status_.phase = SessionPhase::Failed;
-        status_.errors.push_back("independent actor creation did not produce a live owned result");
-        const auto& errors = character_.Creation().errors;
-        status_.errors.insert(status_.errors.end(), errors.begin(), errors.end());
-        Remove();
-    }
+    AdoptCreatedActor("independent actor creation did not produce a live owned result");
+}
+void CharacterSession::Create(api::VisualActorCreateInput input, AppearanceServices services) {
+    if (status_.phase != SessionPhase::NotCreated || removing_ || (!plan_.alternate && !plan_.package.direct_visual))
+        throw std::logic_error("direct visual creation requires its new session and initial model");
+    if (plan_.package.direct_visual)
+        character_.Create(std::move(input), services, *plan_.package.appearance, plan_.visual_root, plan_.payload.get());
+    else
+        character_.Create(std::move(input), services, plan_.alternate->model.model_path);
+    AdoptCreatedActor("direct visual actor creation did not produce a live owned result");
+    if (status_.phase == SessionPhase::PreparingBaseline && restore_ && !restore_->hidden_model_parts.empty())
+        if (const auto* parts = character_.ModelParts())
+            for (const auto& part : *parts)
+                if (restore_->hidden_model_parts.count(part.renderer))
+                    try {
+                        character_.SetModelPartVisible(part.renderer, false);
+                    } catch (const std::exception& error) {
+                        status_.errors.push_back(error.what());
+                    }
 }
 void CharacterSession::Remove() {
     removing_ = true;
@@ -237,8 +267,16 @@ void CharacterSession::StartHandoff(std::unique_ptr<api::ModelProfileRequest> re
         character_, owner_, world_, std::move(request), services_.handoff, DomainControllers{},
         plan_.alternate && plan_.alternate->initial_state.available ? plan_.alternate->initial_state.value
                                                                     : std::string{},
-        plan_.package.avatar_id, plan_.alternate ? plan_.alternate->model.character_config : std::string{});
-    handoff_->ConfigurePresentation(plan_.presentation_profile, restore_ ? restore_->presentation_phase : std::string{});
+                             plan_.package.avatar_id, plan_.alternate ? plan_.alternate->model.character_config : std::string{},
+                             plan_.package.direct_visual ? std::optional{ActionDomain::Exploration} :
+                                 plan_.direct_visual ? std::optional{ActionDomain::Battle} : std::nullopt);
+    handoff_->ConfigurePresentation(plan_.presentation_profile,
+                                    restore_ ? restore_->presentation_phase : std::string{});
+    handoff_->ConfigureNpcMotions(services_.npc_motions);
+    if (plan_.package.UsesIndependentClips()) {
+        handoff_->UseIndependentClips();
+        handoff_->ConfigureClipCues(plan_.package.action_transitions);
+    }
     handoff_->SetPlaybackRate(playback_rate_);
     if (services_.hit_inputs)
         for (const auto& root : plan_.action_sources)
@@ -301,7 +339,7 @@ bool CharacterSession::PrepareBaseline(const api::WorldFrame& frame, AppearanceS
             status_.waiting = "preparing skin animation events";
             return false;
         }
-        if (!plan_.alternate) {
+        if (!plan_.alternate || plan_.direct_visual) {
             StartHandoff(nullptr);
             return true;
         }
@@ -352,11 +390,12 @@ void CharacterSession::Service(const api::WorldFrame& frame, AppearanceServices 
         if (handoff_) {
             handoff_->Remove();
             handoff_->Service(frame, appearance, types);
-        } else if (character_.Creation().create_started) {
+        } else if (character_.Creation().create_started || plan_.direct_visual) {
             character_.Remove();
             character_.Service(frame, appearance, types);
         }
-        status_.closed = CloseBaseline() && (!character_.Creation().create_started || character_.Status().closed) &&
+        status_.closed = CloseBaseline() &&
+                         ((!character_.Creation().create_started && !plan_.direct_visual) || character_.Status().closed) &&
                          (!handoff_ || handoff_->Status().closed);
         if (status_.closed)
             status_.phase = SessionPhase::Closed;

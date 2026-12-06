@@ -4,9 +4,9 @@
 
 namespace hksr::framework {
 NpcModels::NpcModels(api::EntityCreationSession& npc, api::GameWorld* world,
-                     std::shared_ptr<const ModelAssetInput> input, std::shared_ptr<const api::ModelServices> services)
+                     std::shared_ptr<const ModelAssetInput> input, AppearanceProviders services)
     : npc_(npc), world_(world), input_(std::move(input)), services_(std::move(services)),
-      entities_(services_->Entities()), models_(services_->Models()), roots_(services_->CreateRoots()) {
+      entities_(services_.models->Entities()), models_(services_.models->Models()), roots_(services_.objects->CreateRoots()) {
     if (!world_ || !input_)
         throw std::invalid_argument("NPC model consumer requires its world and immutable payload");
 }
@@ -102,7 +102,7 @@ void NpcModels::Service(const api::WorldFrame& frame, ModelAssetServices assets,
     try {
         if (!type_attempted_) {
             type_attempted_ = true;
-            const auto type = services_->ComponentType(assets.objects);
+            const auto type = services_.models->ComponentType(assets.objects);
             if (!type.call.returned || !type.object)
                 throw std::runtime_error("model component System.Type unavailable");
             model_type_ = roots_->Keep(type.object);

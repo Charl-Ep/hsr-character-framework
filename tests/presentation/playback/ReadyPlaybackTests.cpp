@@ -1,7 +1,7 @@
 #include <hksr/framework/presentation/playback/ActionPlayback.hpp>
 #include <hksr/model/ModelAccess.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramPlayer.hpp>
-#include <hksr/framework/presentation/playback/TaskPlaybackBindings.hpp>
+#include <hksr/framework/character/TaskPlaybackBindings.hpp>
 #include <hksr/framework/tasks/TaskPresentation.hpp>
 #include <Windows.h>
 #include <map>
@@ -28,7 +28,7 @@ std::function<void()> root_free_callback;
 float hit_weight = 0;
 bool presentation = false;
 int current = 11, next = 0, last_play = 0, plays = 0;
-float time = 0, next_time = 0, speed = 0.8f;
+float clip_time = 0, next_time = 0, speed = 0.8f;
 bool transition = false, changing = false, setter_fault = false;
 void CheckAt(bool value, int line) {
     if (!value)
@@ -119,7 +119,7 @@ void __fastcall Npc(void*, unsigned, void*) {
 }
 void __fastcall State(void*, int, int index, unsigned char* bytes, void*) {
     const int hash = index ? next : current;
-    const float progress = index ? next_time : time;
+    const float progress = index ? next_time : clip_time;
     std::memset(bytes, 0, 36);
     std::memcpy(bytes, &hash, 4);
     std::memcpy(bytes + 12, &progress, 4);
@@ -390,7 +390,7 @@ void TestReadyPlayback() {
     select(1);
     Check(last_play == 21 && speed == 1);
     current = 21;
-    time = 0.3f;
+    clip_time = 0.3f;
     step();
     select(0);
     Check(last_play == 21 && speed == -1); // no cut, reverse existing edge
@@ -398,18 +398,18 @@ void TestReadyPlayback() {
     Check(speed == 1 && last_play == 21); // changed mind, resume original destination
     select(0);
     Check(speed == -1);
-    time = 0;
+    clip_time = 0;
     step();
     Check(last_play == 11 && speed == 0.8f);
     current = 11;
     step();
     select(1);
     current = 21;
-    time = 1.1f;
+    clip_time = 1.1f;
     step();
     Check(last_play == 12);
     current = 12;
-    time = 0.2f;
+    clip_time = 0.2f;
     step();
     select(2);
     Check(last_play == 13 && speed == 0.8f);
@@ -423,7 +423,7 @@ void TestReadyPlayback() {
     step();
     select(1);
     current = 21;
-    time = 0.2f;
+    clip_time = 0.2f;
     step();
     speed = 0.25f;
     playback.Queue(NpcMotion{5});
@@ -450,7 +450,7 @@ void TestReadyPlayback() {
     step();
     select(1);
     current = 21;
-    time = 0.2f;
+    clip_time = 0.2f;
     step();
     setter_fault = true;
     select(0);
@@ -458,7 +458,7 @@ void TestReadyPlayback() {
           speed == 0.8f); // reverse setter partial failure
     select(0);
     current = 11;
-    time = 0.2f;
+    clip_time = 0.2f;
     step();
     current = 700;
     step(); // controller-owned successor with no naming relationship
@@ -470,7 +470,7 @@ void TestReadyPlayback() {
     current = 700;
     next = 21;
     next_time = 0.3f;
-    time = 1.4f;
+    clip_time = 1.4f;
     transition = true;
     step();
     select(0);
@@ -486,7 +486,7 @@ void TestReadyPlayback() {
     step();
     select(1);
     current = 21;
-    time = 0.7f;
+    clip_time = 0.7f;
     step();
     next = 701;
     next_time = 0.1f;
@@ -557,7 +557,7 @@ void TestReadyPlayback() {
     playback.Queue(NpcMotion{5});
     step();
     current = 11;
-    time = 0;
+    clip_time = 0;
     const auto first = playback.QueuePose(ReadyState{set, 0});
     step();
     Check(first->accepted && !first->entered && !first->complete);
@@ -569,7 +569,7 @@ void TestReadyPlayback() {
     step();
     Check(last_play == 21 && second->accepted && !second->complete);
     current = 21;
-    time = 0.3f;
+    clip_time = 0.3f;
     step();
     Check(second->entered && !second->complete);
     playback.ReleasePose(second->serial); // task replacement retains reverse context
@@ -577,7 +577,7 @@ void TestReadyPlayback() {
     step();
     Check(speed == -1 && !reverse->complete);
     playback.ReleasePose(second->serial, true); // stale task cannot cancel its replacement
-    time = 0;
+    clip_time = 0;
     step();
     Check(last_play == 11 && !reverse->complete);
     current = 11;
@@ -620,7 +620,7 @@ void TestReadyPlayback() {
         task.Service(0, frame.sequence);
         Check(last_play == 21 && !task.Drained());
         current = 21;
-        time = 1.1f;
+        clip_time = 1.1f;
         step();
         task.Service(0, frame.sequence);
         Check(last_play == 12 && !task.Drained());
@@ -645,7 +645,7 @@ void TestReadyPlayback() {
         changing = false;
         transition = false;
         current = 11;
-        time = 0;
+        clip_time = 0;
         speed = .8f;
         auto voiced = std::make_shared<ReadyActions>(*set);
         voiced->skills[0].type = {true, 17, {}};
@@ -679,7 +679,7 @@ void TestReadyPlayback() {
         tick();
         Check(last_play == 21 && submissions == 0);
         current = 21;
-        time = 1.1f;
+        clip_time = 1.1f;
         tick();
         Check(last_play == 12 && submissions == 1 && voices.Status().voice_requests == 1);
         current = 12;
@@ -714,7 +714,7 @@ void TestReadyPlayback() {
         changing = false;
         transition = false;
         current = 11;
-        time = 0;
+        clip_time = 0;
         speed = 0.8f;
         ActionPlayback effects(token, own_world, animations(token),
                                std::make_shared<api::PresentationEffects>(Effects(refs)));
@@ -734,7 +734,7 @@ void TestReadyPlayback() {
         choose(1);
         Check(effect_submits == 2);
         current = 21;
-        time = 0.3f;
+        clip_time = 0.3f;
         tick();
         Check(effect_removes == 1);
         choose(0);
@@ -743,7 +743,7 @@ void TestReadyPlayback() {
         Check(speed == 1 && effect_submits == 4); // resume must restore target effect, too
         choose(0);
         Check(effect_submits == 5);
-        time = 0;
+        clip_time = 0;
         tick();
         Check(last_play == 11 && effect_submits == 5); // internal edge completion is NOT a fresh request
         effects.Queue(NpcMotion{1});
@@ -775,7 +775,7 @@ void TestReadyPlayback() {
         changing = false;
         transition = false;
         current = 11;
-        time = 0;
+        clip_time = 0;
         speed = .8f;
         auto voiced = std::make_shared<ReadyActions>(*set);
         voiced->skills[1].type = {true, 73, {}};
@@ -808,7 +808,7 @@ void TestReadyPlayback() {
         token = api::TrackedEntities().Track(owner);
         presentation = changing = transition = false;
         current = 11;
-        time = 0;
+        clip_time = 0;
         speed = .8f;
         ActionPlayback queued(token, own_world, animations(token),
                               std::make_shared<api::PresentationEffects>(Effects(refs)));
@@ -839,7 +839,7 @@ void TestReadyPlayback() {
         token = api::TrackedEntities().Track(owner);
         presentation = changing = transition = false;
         current = 11;
-        time = 0;
+        clip_time = 0;
         speed = .8f;
         ActionPlayback closing(token, own_world, animations(token),
                                std::make_shared<api::PresentationEffects>(Effects(refs)));

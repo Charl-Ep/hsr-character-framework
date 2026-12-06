@@ -159,15 +159,9 @@ lifetimes are separate.
 
 ## Publication and persistence
 
-Development `reload_tasks` reads the script directory on the worker and publishes
-the complete prepared registry through the application queue. A missing or
-invalid directory leaves the current registry unchanged. An existing empty
-directory publishes an empty registry. Publication atomically rebuilds source
-defaults and advances the catalog revision.
+Script definitions are read from `Scripts/` on the worker and published atomically as an immutable registry through the application queue, rebuilding source defaults and advancing the catalog revision.
 
-Existing actors retain their original definitions and resources. New actors use
-the current publication. GUI, HTTP and development commands share typed
-action identities.
+Existing actors retain their original definitions and resources; new actors use the current publication. Menu and HTTP commands share typed action identities.
 
 Layouts store script/action identity, inputs, declared state values and logical
 target references. A configured successor replaces the saved selection after

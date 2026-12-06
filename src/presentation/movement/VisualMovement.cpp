@@ -13,11 +13,11 @@ MovementRequestEndpoint BindMovementRequest(std::uint64_t generation,
     return {generation, [shared] { shared->Service(); }, [shared] { shared->Cancel(); },
             [shared] { return shared->Status(); }};
 }
-struct MovementPlacementIntent::Request {
+struct ActorMovementController::Request {
     MovementRequestEndpoint endpoint;
     bool superseded = false;
 };
-void MovementPlacementIntent::Reposition() {
+void ActorMovementController::Reposition() {
     ++epoch_;
     const auto requests = requests_;
     for (const auto& weak : requests)
@@ -29,7 +29,7 @@ void MovementPlacementIntent::Reposition() {
             request->endpoint.service();
         }
 }
-MovementRequestEndpoint MovementPlacementIntent::Bind(std::uint64_t epoch, std::uint64_t generation,
+MovementRequestEndpoint ActorMovementController::Bind(std::uint64_t epoch, std::uint64_t generation,
                                                       const std::function<MovementRequestEndpoint()>& start) {
     if (epoch != epoch_)
         return {generation, [] {}, [] {},
