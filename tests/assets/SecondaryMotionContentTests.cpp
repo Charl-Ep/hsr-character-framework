@@ -1,3 +1,4 @@
+#include <cmath>
 #include <fstream>
 #include <hksr/framework/assets/MeshAssets.hpp>
 #include <hksr/framework/assets/ModelPayload.hpp>
@@ -38,6 +39,93 @@ int main(int argc, char **argv) {
     rig["chains"][0]["table_parameters"]["author_note"] = "authored tuning";
     auto parsed = ParseSecondaryMotion(rig.dump());
     Check(parsed.nodes.size() == 2 && parsed.bones.size() == 1 && parsed.bones[0].colliders[0] == "chest");
+
+    // Segment contact: single object with defaults, explicit optional fields, multi-zone array, and invalid values.
+    {
+        Json sc_rig = Json::parse(R"({"format":"hksr.secondary-motion","schema":1,
+          "nodes":[
+            {"id":"a0","path":"Spine/A","parent":"Spine","local_position":[1,0,0],"local_rotation":[0,0,0,1],"local_scale":[1,1,1]},
+            {"id":"a1","path":"Spine/A/Tip","parent":"Spine/A","local_position":[0,-0.1,0],"local_rotation":[0,0,0,1],"local_scale":[1,1,1]},
+            {"id":"b0","path":"Spine/B","parent":"Spine","local_position":[0,0,1],"local_rotation":[0,0,0,1],"local_scale":[1,1,1]},
+            {"id":"b1","path":"Spine/B/Tip","parent":"Spine/B","local_position":[0,-0.1,0],"local_rotation":[0,0,0,1],"local_scale":[1,1,1]},
+            {"id":"c0","path":"Spine/C","parent":"Spine","local_position":[-1,0,0],"local_rotation":[0,0,0,1],"local_scale":[1,1,1]},
+            {"id":"c1","path":"Spine/C/Tip","parent":"Spine/C","local_position":[0,-0.1,0],"local_rotation":[0,0,0,1],"local_scale":[1,1,1]}
+          ],
+          "spring_bones":[
+            {"node":"Spine/A","child":"Spine/A/Tip","chain":"A","bone_tag":"cloth","bone_axis":[0,-1,0],"radius":0.004,"root_offset_blend":1,"use_each_bone_force_settings":true,"stiffness":0.04,"drag":0.7,"spring_force":[0,-0.0001,0],"dynamic_ratio":1,"threshold":0.01,"colliders":["leg"]},
+            {"node":"Spine/B","child":"Spine/B/Tip","chain":"B","bone_tag":"cloth","bone_axis":[0,-1,0],"radius":0.004,"root_offset_blend":1,"use_each_bone_force_settings":true,"stiffness":0.04,"drag":0.7,"spring_force":[0,-0.0001,0],"dynamic_ratio":1,"threshold":0.01,"colliders":["leg"]},
+            {"node":"Spine/C","child":"Spine/C/Tip","chain":"C","bone_tag":"cloth","bone_axis":[0,-1,0],"radius":0.004,"root_offset_blend":1,"use_each_bone_force_settings":true,"stiffness":0.04,"drag":0.7,"spring_force":[0,-0.0001,0],"dynamic_ratio":1,"threshold":0.01,"colliders":["leg"]}
+          ],
+          "chains":[
+            {"id":"A","root":"Spine/A","reference_profile":{"template_root":"Skirt_01"},"table_parameters":{"root_offset_blend":1,"dynamic_ratio":1,"stiffness":0.04,"drag":0.7}},
+            {"id":"B","root":"Spine/B","reference_profile":{"template_root":"Skirt_02"},"table_parameters":{"root_offset_blend":1,"dynamic_ratio":1,"stiffness":0.04,"drag":0.7}},
+            {"id":"C","root":"Spine/C","reference_profile":{"template_root":"Skirt_03"},"table_parameters":{"root_offset_blend":1,"dynamic_ratio":1,"stiffness":0.04,"drag":0.7}}
+          ],
+          "colliders":[{"id":"leg","existing_anchor":"Hip_L"}]})");
+
+        // 1. Single-object form with defaults
+        sc_rig["segment_contact"] = {
+            {"basis", "Spine"},
+            {"chains", {{{"id", "A"}, {"outward", {1, 0, 0}}}, {{"id", "B"}, {"outward", {0, 0, 1}}}, {{"id", "C"}, {"outward", {-1, 0, 0}}}}},
+            {"colliders", {"leg"}},
+        };
+        SegmentContactAsset sc_single;
+        ParseSecondaryMotion(sc_rig.dump(), nullptr, &sc_single);
+        Check(sc_single.error.empty() && sc_single.inputs.size() == 1);
+        const auto &z0 = sc_single.inputs[0];
+        Check(z0.closed && std::abs(z0.margin - 0.005f) < 1e-6f && std::abs(z0.drape - 0.08f) < 1e-6f &&
+              std::abs(z0.smoothing - 0.90f) < 1e-6f);
+
+        // 2. Multi-zone array form (one closed ring + one open 2-chain panel with custom parameters)
+        sc_rig["segment_contact"] = Json::array({
+            sc_rig["segment_contact"],
+            {
+                {"basis", "Spine"},
+                {"closed", false},
+                {"margin", 0.003},
+                {"drape", 0.0},
+                {"smoothing", 0.5},
+                {"chains", {{{"id", "A"}, {"outward", {1, 0, 0}}}, {{"id", "B"}, {"outward", {0, 0, 1}}}}},
+                {"colliders", {"leg"}},
+            },
+        });
+        SegmentContactAsset sc_multi;
+        ParseSecondaryMotion(sc_rig.dump(), nullptr, &sc_multi);
+        Check(sc_multi.error.empty() && sc_multi.inputs.size() == 2);
+        const auto &z1 = sc_multi.inputs[1];
+        Check(!z1.closed && z1.chains.size() == 2 && std::abs(z1.margin - 0.003f) < 1e-6f &&
+              std::abs(z1.drape - 0.0f) < 1e-6f && std::abs(z1.smoothing - 0.5f) < 1e-6f);
+
+        // 3. Invalid parameter / structure rejections (reported in SegmentContactAsset::error)
+        const auto expect_sc_error = [](const Json &doc) {
+            SegmentContactAsset sc;
+            ParseSecondaryMotion(doc.dump(), nullptr, &sc);
+            Check(!sc.error.empty() && sc.inputs.empty());
+        };
+        auto bad_sc = sc_rig;
+        bad_sc["segment_contact"] = Json::array();
+        expect_sc_error(bad_sc);
+
+        bad_sc = sc_rig;
+        bad_sc["segment_contact"][1]["closed"] = true; // only 2 chains on closed ring
+        expect_sc_error(bad_sc);
+
+        bad_sc = sc_rig;
+        bad_sc["segment_contact"][1]["chains"] = {{{"id", "A"}, {"outward", {1, 0, 0}}}}; // only 1 chain on open strip
+        expect_sc_error(bad_sc);
+
+        bad_sc = sc_rig;
+        bad_sc["segment_contact"][1]["margin"] = -0.001;
+        expect_sc_error(bad_sc);
+
+        bad_sc = sc_rig;
+        bad_sc["segment_contact"][1]["drape"] = 1.5;
+        expect_sc_error(bad_sc);
+
+        bad_sc = sc_rig;
+        bad_sc["segment_contact"][1]["smoothing"] = 0.99;
+        expect_sc_error(bad_sc);
+    }
     auto bad = rig;
     bad["spring_bones"][0]["colliders"] = {"missing"};
     Reject([&] { ParseSecondaryMotion(bad.dump()); });

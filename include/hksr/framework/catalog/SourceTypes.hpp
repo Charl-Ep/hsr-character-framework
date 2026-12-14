@@ -48,5 +48,8 @@ struct BrowsePlayer {
 struct BrowseSkin {
     std::uint32_t skin_id = 0;
 };
-using BrowseSource = std::variant<BrowseNpc, BrowsePlayer, BrowseSkin, CharacterPackage>;
+struct BrowseMonster {
+    std::uint32_t id = 0;
+};
+using BrowseSource = std::variant<BrowseNpc, BrowsePlayer, BrowseSkin, BrowseMonster, CharacterPackage>;
 }

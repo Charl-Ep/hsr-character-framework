@@ -5,13 +5,15 @@
 #include <optional>
 #include <string_view>
 
+#include <vector>
+
 namespace hksr::framework {
 using SegmentContactChain = api::SegmentContactChain;
 using SegmentContactAnchor = api::SegmentContactAnchor;
 using SegmentContactBridge = api::SegmentContactBridge;
 using SegmentContactInput = api::SegmentContactInput;
 struct SegmentContactAsset {
-    std::optional<SegmentContactInput> input;
+    std::vector<SegmentContactInput> inputs;
     std::string error;
 };
 api::ArtSecondaryMotionInput ParseSecondaryMotion(std::string_view,

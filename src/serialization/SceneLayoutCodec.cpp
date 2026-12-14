@@ -1,4 +1,5 @@
 #include <hksr/framework/layout/SceneLayout.hpp>
+#include "LegacyLayoutAdapter.hpp"
 #include "TaskSelectionCodec.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -198,13 +199,15 @@ VisualProgramSnapshot ProgramSnapshot(const Json& json) {
 std::string EncodeSceneLayout(const SceneLayout& layout) {
     ValidateSceneLayout(layout);
     Json out = {
-        {"format", "hksr.scene-layout"}, {"version", 2}, {"scene", layout.scene}, {"characters", Json::array()}};
+        {"format", "hksr.scene-layout"}, {"version", 3}, {"scene", layout.scene}, {"characters", Json::array()}};
     for (const auto& row : layout.characters) {
         Json source;
         if (const auto* npc = std::get_if<BrowseNpc>(&row.source))
             source = {{"kind", "npc"}, {"npc_id", npc->id}};
         else if (const auto* skin = std::get_if<BrowseSkin>(&row.source))
             source = {{"kind", "skin"}, {"skin_id", skin->skin_id}};
+        else if (const auto* monster = std::get_if<BrowseMonster>(&row.source))
+            source = {{"kind", "monster"}, {"monster_id", monster->id}};
         else if (const auto *locator = std::get_if<PackageLocator>(&row.source))
             source = {{"kind", "package"}, {"descriptor_file", locator->descriptor_file},
                       {"package_id", locator->expected_package_id}};
@@ -260,8 +263,12 @@ std::string EncodeSceneLayout(const SceneLayout& layout) {
                 {"transition_seconds", expression->transition_seconds}};
         if (row.restore.visual_state)
             value["visual_state"] = ProgramSnapshot(*row.restore.visual_state);
-        if (!row.restore.hidden_model_parts.empty())
-            value["hidden_model_parts"] = row.restore.hidden_model_parts;
+        if (!row.restore.package_settings.empty()) {
+            Json settings_json = Json::object();
+            for (const auto& [k, v] : row.restore.package_settings)
+                std::visit([&](const auto& val) { settings_json[k] = val; }, v);
+            value["package_settings"] = std::move(settings_json);
+        }
         if (row.restore.manual_reaction)
             value["visual_reaction"] = {{"source", row.restore.manual_reaction->source},
                                         {"flag", row.restore.manual_reaction->flag},
@@ -314,9 +321,9 @@ std::string EncodeSceneLayout(const SceneLayout& layout) {
     return out.dump(2);
 }
 SceneLayout DecodeSceneLayout(const std::string& text) {
-    const auto data = Json::parse(text);
-    Need(data.at("format") == "hksr.scene-layout" &&
-             (data.at("version") == 1 || data.at("version") == 2), "unsupported layout format/version");
+    auto data = Json::parse(text);
+    detail::MigrateLegacySceneLayoutJson(data);
+    Need(data.at("format") == "hksr.scene-layout" && data.at("version") == 3, "unsupported layout format/version");
     SceneLayout out;
     out.scene = data.at("scene").get<std::string>();
     out.follow_formation_id = data.value("follow_formation_id", std::string{});
@@ -330,12 +337,20 @@ SceneLayout DecodeSceneLayout(const std::string& text) {
             row.restore.playback_rate = rate->get<unsigned>();
         }
         row.restore.presentation_phase = item.value("presentation_phase", std::string{});
-        if (const auto parts = item.find("hidden_model_parts"); parts != item.end()) {
-            Need(parts->is_array(), "hidden_model_parts must be an array");
-            row.restore.hidden_model_parts = parts->get<std::set<std::string>>();
+        if (const auto settings = item.find("package_settings"); settings != item.end()) {
+            Need(settings->is_object(), "package_settings must be an object");
+            for (const auto& [k, v] : settings->items()) {
+                if (v.is_boolean())
+                    row.restore.package_settings[k] = v.get<bool>();
+                else if (v.is_number())
+                    row.restore.package_settings[k] = v.get<float>();
+                else if (v.is_string())
+                    row.restore.package_settings[k] = v.get<std::string>();
+                else
+                    throw std::invalid_argument("package_settings entry must be boolean, number, or string");
+            }
         }
         if (item.contains("expression_selection")) {
-            Need(data.at("version") == 2, "expression selection requires layout version 2");
             const auto &expression = item.at("expression_selection");
             ExpressionSelection selection;
             if (!expression.at("pose").is_null())
@@ -370,8 +385,9 @@ SceneLayout DecodeSceneLayout(const std::string& text) {
             row.source = BrowseNpc{number(source.at("npc_id"))};
         else if (source.at("kind") == "skin")
             row.source = BrowseSkin{number(source.at("skin_id"))};
+        else if (source.at("kind") == "monster")
+            row.source = BrowseMonster{number(source.at("monster_id"))};
         else if (source.at("kind") == "package") {
-            Need(data.at("version") == 2, "package source requires layout version 2");
             row.source = PackageLocator{source.at("descriptor_file").get<std::string>(),
                                         source.at("package_id").get<std::string>()};
         }

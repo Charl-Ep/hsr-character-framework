@@ -51,9 +51,11 @@ CharacterSession::CharacterSession(api::GameWorld *world, CharacterPlan plan,
     if (restore_ && restore_->expression_selection)
         character_.RestoreExpression(*restore_->expression_selection);
     // Capture factory-created model/consumer inputs before private Art or
-    // supplemental events mutate them. Without an alternate source no capture
-    // is needed and none of its APIs become exploration prerequisites.
-    if (plan_.alternate)
+    // supplemental events mutate them. Single-domain actors (no alternate, or
+    // Battle-only BattleActor / direct_visual) need no baseline capture.
+    const bool dual_domain =
+        plan_.alternate && !plan_.direct_visual && plan_.package.construction != ConstructionKind::BattleActor;
+    if (dual_domain)
         character_.SetExplorationInputsEnabled(false);
 }
 void CharacterSession::Create(const api::NpcCreateInput& input) {
@@ -110,6 +112,12 @@ void CharacterSession::Create(const api::StoryCreateInput& input) {
     character_.Create(input);
     AdoptCreatedActor("independent actor creation did not produce a live owned result");
 }
+void CharacterSession::Create(const api::BattleActorCreateInput& input) {
+    if (status_.phase != SessionPhase::NotCreated || removing_)
+        throw std::logic_error("session creation epoch is single-use");
+    character_.Create(input);
+    AdoptCreatedActor("battle actor creation did not produce a live owned result");
+}
 void CharacterSession::Create(api::VisualActorCreateInput input, AppearanceServices services) {
     if (status_.phase != SessionPhase::NotCreated || removing_ || (!plan_.alternate && !plan_.package.direct_visual))
         throw std::logic_error("direct visual creation requires its new session and initial model");
@@ -118,15 +126,19 @@ void CharacterSession::Create(api::VisualActorCreateInput input, AppearanceServi
     else
         character_.Create(std::move(input), services, plan_.alternate->model.model_path);
     AdoptCreatedActor("direct visual actor creation did not produce a live owned result");
-    if (status_.phase == SessionPhase::PreparingBaseline && restore_ && !restore_->hidden_model_parts.empty())
-        if (const auto* parts = character_.ModelParts())
-            for (const auto& part : *parts)
-                if (restore_->hidden_model_parts.count(part.renderer))
-                    try {
-                        character_.SetModelPartVisible(part.renderer, false);
-                    } catch (const std::exception& error) {
-                        status_.errors.push_back(error.what());
-                    }
+    if (status_.phase == SessionPhase::PreparingBaseline && restore_) {
+        if (const auto* settings = character_.PackageSettings()) {
+            if (!restore_->package_settings.empty())
+                for (const auto& setting : *settings)
+                    if (const auto it = restore_->package_settings.find(setting.id);
+                        it != restore_->package_settings.end())
+                        try {
+                            character_.SetPackageSetting(setting.id, it->second);
+                        } catch (const std::exception& error) {
+                            status_.errors.push_back(error.what());
+                        }
+        }
+    }
 }
 void CharacterSession::Remove() {
     removing_ = true;
@@ -263,13 +275,17 @@ bool CharacterSession::CloseBaseline() {
 }
 void CharacterSession::StartHandoff(std::unique_ptr<api::ModelProfileRequest> request) {
     status_.alternate_available = static_cast<bool>(request);
+    const std::optional<ActionDomain> fixed_domain =
+        plan_.package.construction == ConstructionKind::BattleActor ? std::optional{ActionDomain::Battle}
+        : plan_.package.direct_visual                               ? std::optional{ActionDomain::Exploration}
+        : plan_.direct_visual                                       ? std::optional{ActionDomain::Battle}
+                                                                    : std::nullopt;
     handoff_ = std::make_unique<ModelActionHandoff>(
         character_, owner_, world_, std::move(request), services_.handoff, DomainControllers{},
         plan_.alternate && plan_.alternate->initial_state.available ? plan_.alternate->initial_state.value
                                                                     : std::string{},
-                             plan_.package.avatar_id, plan_.alternate ? plan_.alternate->model.character_config : std::string{},
-                             plan_.package.direct_visual ? std::optional{ActionDomain::Exploration} :
-                                 plan_.direct_visual ? std::optional{ActionDomain::Battle} : std::nullopt);
+        plan_.package.avatar_id, plan_.alternate ? plan_.alternate->model.character_config : std::string{},
+        fixed_domain);
     handoff_->ConfigurePresentation(plan_.presentation_profile,
                                     restore_ ? restore_->presentation_phase : std::string{});
     handoff_->ConfigureNpcMotions(services_.npc_motions);
@@ -339,7 +355,7 @@ bool CharacterSession::PrepareBaseline(const api::WorldFrame& frame, AppearanceS
             status_.waiting = "preparing skin animation events";
             return false;
         }
-        if (!plan_.alternate || plan_.direct_visual) {
+        if (!plan_.alternate || plan_.direct_visual || plan_.package.construction == ConstructionKind::BattleActor) {
             StartHandoff(nullptr);
             return true;
         }

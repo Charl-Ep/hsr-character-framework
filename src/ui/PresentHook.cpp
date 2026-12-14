@@ -4,6 +4,7 @@
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 #include <MinHook.h>
+#include <cwchar>
 #include <mutex>
 #include <stdexcept>
 
@@ -88,6 +89,26 @@ void Require(MH_STATUS result, const char* label) {
     if (result != MH_OK)
         throw std::runtime_error(std::string(label) + ": " + MH_StatusToString(result));
 }
+struct ScopedNamedMutex {
+    HANDLE handle = nullptr;
+    bool locked = false;
+    explicit ScopedNamedMutex(DWORD pid) {
+        wchar_t name[96]{};
+        swprintf(name, 96, L"Local\\HksrDxgiPresentHookInit_%lu", static_cast<unsigned long>(pid));
+        handle = CreateMutexW(nullptr, FALSE, name);
+        if (handle) {
+            const DWORD w = WaitForSingleObject(handle, 5000);
+            locked = (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED);
+        }
+    }
+    ~ScopedNamedMutex() {
+        if (handle) {
+            if (locked)
+                ReleaseMutex(handle);
+            CloseHandle(handle);
+        }
+    }
+};
 struct ProbeWindow {
     HWND window = nullptr;
     ProbeWindow() {
@@ -111,6 +132,11 @@ void StartPresentHook(std::function<void(IDXGISwapChain*)> draw, std::function<v
         s.draw = std::move(draw);
         s.report = std::move(report);
     }
+    // Serialize cross-DLL DXGI vtable probing/MinHook creation with other HKSR DLLs.
+    ScopedNamedMutex proc_lock(GetCurrentProcessId());
+    if (!proc_lock.locked)
+        throw std::runtime_error("timed out acquiring process DXGI hook-init mutex");
+
     // Resolve system D3D11, not another mod's proxy. Keep its module reference
     // with the process-resident detours. Probe HWND is never shown.
     wchar_t system[MAX_PATH]{};

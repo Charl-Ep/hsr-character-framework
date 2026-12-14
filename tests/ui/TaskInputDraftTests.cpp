@@ -169,9 +169,12 @@ void TestTaskInputDraft() {
     check(std::get<ControlCharacterTask>(settings.Apply(other).command).input.selection->visual.targets.empty());
 
     using ui::ActionView;
+    const ActorCapabilities dual_caps{true, true, ActionDomain::Exploration, true, true, false, false};
+    const ActorCapabilities npc_caps{true, false, ActionDomain::Exploration, true, true, false, false};
+    const ActorCapabilities monster_caps{false, true, ActionDomain::Battle, false, false, false, false};
     auto visible = [&](const CharacterTaskEntry& row, ActionView view, bool development = false,
                        bool unavailable = false) {
-        return ui::ActionVisible(row, false, view, development, unavailable);
+        return ui::ActionVisible(row, dual_caps, view, development, unavailable);
     };
     auto listed = entry;
     listed.domain = ActionDomain::Battle;
@@ -206,11 +209,19 @@ void TestTaskInputDraft() {
         move_row.domain = ActionDomain::Exploration;
         move_row.label = "RunStop_R";
         move_row.query = {};
-        check(!ui::ActionVisible(move_row, true, ActionView::Exploration, false, false));
-        check(!ui::ActionVisible(move_row, false, ActionView::Exploration, false, false));
+        check(!ui::ActionVisible(move_row, npc_caps, ActionView::Exploration, false, false));
+        check(!ui::ActionVisible(move_row, dual_caps, ActionView::Exploration, false, false));
         move_row.label = "Talk01";
-        check(ui::ActionVisible(move_row, true, ActionView::Exploration, false, false));
-        check(ui::ActionVisible(move_row, false, ActionView::Exploration, false, false));
+        check(ui::ActionVisible(move_row, npc_caps, ActionView::Exploration, false, false));
+        check(ui::ActionVisible(move_row, dual_caps, ActionView::Exploration, false, false));
+        check(!ui::ActionVisible(move_row, monster_caps, ActionView::Exploration, false, false));
+        CharacterTaskEntry monster_skill;
+        monster_skill.kind = CharacterTaskKind::Configured;
+        monster_skill.domain = ActionDomain::Battle;
+        monster_skill.label = "Skill01";
+        monster_skill.query = {};
+        check(ui::ActionVisible(monster_skill, monster_caps, ActionView::Battle, false, false));
+        check(!ui::ActionVisible(monster_skill, npc_caps, ActionView::Battle, false, false));
     }
     {
         ui::ActionVariantSettings variants;

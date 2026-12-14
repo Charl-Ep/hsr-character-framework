@@ -85,6 +85,63 @@ BindingResult PrivateVisual::Prepare(api::ManagedObjects& objects, const api::Sc
     }
     return status_.preparation;
 }
+BindingResult PrivateVisual::PrepareIndependent(api::ManagedObjects& objects, const api::SceneObjects& scene,
+                                                const api::VisualObjects& visuals, const api::ArtAssemblyInput& input,
+                                                const api::ArtAssemblySession::Factory& factory) {
+    if (status_.started || status_.closing)
+        throw std::logic_error("private visual is single-use");
+    status_.started = true;
+    try {
+        if (!factory)
+            throw std::runtime_error("independent Art assembly service unavailable");
+        const auto allocated = api::AllocateVisualObject(objects, api::VisualObjectType::GameObject);
+        if (!allocated.call.returned || !allocated.object)
+            throw std::runtime_error("staging allocation failed");
+        status_.staging = allocated.object;
+        status_.staging_id = native_->Adopt(status_.staging);
+        if (!native_->Status(status_.staging_id).root.ready)
+            throw std::runtime_error("staging retention failed");
+        status_.initialize = visuals.Initialize(status_.staging);
+        if (!status_.initialize.returned)
+            throw std::runtime_error("staging constructor failed");
+        status_.inactivate = visuals.SetActive(status_.staging, false);
+        if (!status_.inactivate.returned)
+            throw std::runtime_error("staging inactivation failed");
+        status_.staging_transform = Keep(scene.Transform(status_.staging), "staging transform");
+
+        auto copy = input;
+        copy.parent_transform = status_.staging_transform;
+        art_session_ = factory();
+        if (!art_session_)
+            throw std::runtime_error("independent Art assembly session factory returned null");
+        auto built = art_session_->Build(copy);
+        if (!built.complete || !built.art)
+            throw std::runtime_error(built.error.empty() ? "independent Art assembly failed" : built.error);
+
+        status_.art = built.art;
+        status_.art_id = native_->Adopt(status_.art);
+        if (!native_->Status(status_.art_id).root.ready)
+            throw std::runtime_error("independent Art retention failed");
+        status_.activate = visuals.SetActive(status_.art, true); // staging parent remains inactive
+        if (!status_.activate.returned)
+            throw std::runtime_error("independent Art activeSelf failed");
+        status_.art_transform = Keep(scene.Transform(status_.art), "independent Art transform");
+        independent_renderers_ = std::move(built.renderers);
+        for (const auto& [name, renderer] : independent_renderers_) {
+            if (!renderer)
+                throw std::runtime_error("independent Art renderer null: " + name);
+            api::ObjectResult r;
+            r.call.returned = true;
+            r.object = renderer;
+            Keep(r, "independent Art renderer");
+        }
+        status_.ready = true;
+        status_.preparation.complete = true;
+    } catch (const std::exception& error) {
+        status_.preparation.errors.push_back(error.what());
+    }
+    return status_.preparation;
+}
 void PrivateVisual::BeginSupply() {
     if (!status_.ready || status_.closing || status_.supply_attempted)
         throw std::logic_error("private visual cannot begin submission");
@@ -140,6 +197,8 @@ BindingResult PrivateVisual::Close(const api::VisualObjects& visuals, bool relea
         }
         if (bundle_ && !bundle_->Close())
             out.errors.push_back("local Art bundle cleanup pending");
+        if (art_session_ && !art_session_->Close())
+            out.errors.push_back("independent Art assembly cleanup pending");
         for (auto id : root_ids_)
             if (id && !roots_->Release(id).complete)
                 out.errors.push_back("visual input root cleanup unresolved");

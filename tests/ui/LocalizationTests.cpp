@@ -92,7 +92,15 @@ void TestLocalization() {
     Check(GameLanguage("en") == Language::English && GameLanguage("zh-CN") == Language::Chinese);
     Check(GameLanguage("cn") == Language::Chinese && GameLanguage("CN") == Language::Chinese);
     Check(GameLanguage("ZH_cn") == Language::Chinese && GameLanguage("zh-Hans") == Language::Chinese);
-    for (const auto* tag : {"", "unknown", "ja", "jp", "ko", "kr", "ru", "cht", "zh-tw", "zh-Hant"})
+    Check(GameLanguage("cht") == Language::TraditionalChinese && GameLanguage("zh-tw") == Language::TraditionalChinese &&
+          GameLanguage("zh-Hant") == Language::TraditionalChinese);
+    Check(GameLanguage("jp") == Language::Japanese && GameLanguage("ja") == Language::Japanese);
+    Check(GameLanguage("kr") == Language::Korean && GameLanguage("ko") == Language::Korean);
+    Check(GameLanguage("de") == Language::German && GameLanguage("es") == Language::Spanish &&
+          GameLanguage("fr") == Language::French && GameLanguage("id") == Language::Indonesian &&
+          GameLanguage("pt") == Language::Portuguese && GameLanguage("ru") == Language::Russian &&
+          GameLanguage("th") == Language::Thai && GameLanguage("vi") == Language::Vietnamese);
+    for (const auto* tag : {"", "unknown", "ar", "pl", "nl"})
         Check(GameLanguage(tag) == Language::English);
     Check(std::string(Translate(UiText::Title, Language::Count)) == Translate(UiText::Title, DefaultLocale));
     Check(FormatItemCount(Language::English, 12) == "12 entries");
@@ -113,6 +121,10 @@ void TestLocalization() {
     menu.FollowGameLanguage("en");
     Check(menu.GetLanguage() == Language::English);
     menu.FollowGameLanguage("ko");
+    Check(menu.GetLanguage() == Language::Korean);
+    menu.FollowGameLanguage("jp");
+    Check(menu.GetLanguage() == Language::Japanese);
+    menu.FollowGameLanguage("unknown");
     Check(menu.GetLanguage() == Language::English);
     const auto folder = std::filesystem::absolute(".build/ui-previews");
     std::filesystem::create_directories(folder);
@@ -148,7 +160,7 @@ void TestLocalization() {
             return false;
         };
         Check(contains(0xb208) && contains(0x0e44) && contains(0x0414) && contains(0x1ea1));
-        Check(!contains(0xac00)); // Do not request the entire Hangul block.
+        Check(!contains(0xd7a3)); // Do not request the entire Hangul block.
         auto& io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.DisplaySize = {1000, 800};

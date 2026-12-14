@@ -23,10 +23,10 @@ struct FollowPolicy {
 };
 
 struct FollowDistances {
-    float stop_distance = 2.0f;
-    float walk_distance = 2.8f;
-    float run_distance = 5.0f;
-    float sprint_distance = 9.0f;
+    float stop_distance = 0.9f;
+    float walk_distance = 1.5f;
+    float run_distance = 2.6f;
+    float sprint_distance = 4.5f;
     float teleport_distance = 18.0f;
 
     bool operator==(const FollowDistances& o) const {

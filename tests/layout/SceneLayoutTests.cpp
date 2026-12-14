@@ -65,11 +65,28 @@ void TestSceneLayout() {
           encoded["presentation_phase"] == "authored-phase" && encoded.contains("visual_reaction"));
     const auto parsed = DecodeSceneLayout(bytes);
     auto legacy = nlohmann::json::parse(bytes);
-    Check(legacy["version"] == 2);
+    Check(legacy["version"] == 3);
     legacy["version"] = 1;
     Check(SameLayout(data, DecodeSceneLayout(legacy.dump())));
-    legacy["version"] = 3;
+    legacy["version"] = 2;
+    Check(SameLayout(data, DecodeSceneLayout(legacy.dump())));
+    legacy["version"] = 4;
     Reject([&] { DecodeSceneLayout(legacy.dump()); });
+    {
+        auto v2_ext = nlohmann::json::parse(bytes);
+        v2_ext["version"] = 2;
+        v2_ext["characters"][0]["hidden_model_parts"] = nlohmann::json::array({"Bandage", "PinkSkirt"});
+        v2_ext["characters"][0]["model_morph_weights"] = {{"chest", 75.0}};
+        v2_ext["characters"][0]["package_settings"] = {{"Bandage", true}};
+        const auto migrated = DecodeSceneLayout(v2_ext.dump());
+        const auto& settings = migrated.characters[0].restore.package_settings;
+        Check(std::get<bool>(settings.at("Bandage")) == true); // explicit package_settings wins
+        Check(std::get<bool>(settings.at("PinkSkirt")) == false);
+        Check(std::get<float>(settings.at("chest")) == 75.0f);
+        const auto reencoded = nlohmann::json::parse(EncodeSceneLayout(migrated));
+        Check(reencoded["version"] == 3 && !reencoded["characters"][0].contains("hidden_model_parts") &&
+              !reencoded["characters"][0].contains("model_morph_weights"));
+    }
     auto expression_layout = data;
     expression_layout.characters[0].restore.expression_selection = ExpressionSelection{{}, .25f};
     auto expression_saved = DecodeSceneLayout(EncodeSceneLayout(expression_layout));
@@ -80,16 +97,30 @@ void TestSceneLayout() {
     Reject([&] { EncodeSceneLayout(expression_layout); });
     auto package_layout = data;
     package_layout.characters[0].source = PackageLocator{"C:/fixture/character.json", "fixture-id"};
-    package_layout.characters[0].restore.hidden_model_parts = {"Bandage", "WhiteApronAndBows"};
+    package_layout.characters[0].restore.package_settings = {
+        {"pink_skirt", false}, {"chest", 75.f}, {"style", std::string("variant_b")}};
     Check(SameLayout(package_layout, DecodeSceneLayout(EncodeSceneLayout(package_layout))));
-    auto shown = package_layout;
-    shown.characters[0].restore.hidden_model_parts.erase("Bandage");
-    Check(!SameLayout(package_layout, shown));
+    auto changed_setting = package_layout;
+    changed_setting.characters[0].restore.package_settings["chest"] = 50.f;
+    Check(!SameLayout(package_layout, changed_setting));
+    auto bad_setting = package_layout;
+    bad_setting.characters[0].restore.package_settings["style"] = std::string{};
+    Reject([&] { EncodeSceneLayout(bad_setting); });
     auto package_json = nlohmann::json::parse(EncodeSceneLayout(package_layout));
     package_json["version"] = 1;
     Reject([&] { DecodeSceneLayout(package_json.dump()); });
     package_layout.characters[0].source = PackageLocator{"relative.json", "fixture-id"};
     Reject([&] { EncodeSceneLayout(package_layout); });
+    auto monster_layout = data;
+    monster_layout.characters[1].source = BrowseMonster{1004010};
+    const auto monster_saved = DecodeSceneLayout(EncodeSceneLayout(monster_layout));
+    Check(std::get<BrowseMonster>(monster_saved.characters[1].source).id == 1004010 &&
+          SameLayout(monster_layout, monster_saved));
+    auto other_monster = monster_saved;
+    other_monster.characters[1].source = BrowseMonster{2004010};
+    Check(!SameLayout(monster_saved, other_monster));
+    other_monster.characters[1].source = BrowseMonster{0};
+    Reject([&] { EncodeSceneLayout(other_monster); });
     Check(parsed.characters[1].restore.playback_rate == 2);
     auto bad_rate = data;
     bad_rate.characters[0].restore.playback_rate = 3;
@@ -593,6 +624,27 @@ void TestSceneLayout() {
               restored_scene.CaptureRestoreState(actor).playback_rate == 1 &&
               restored_scene.Plan(actor).package.npc_id == 1110);
         restored_scene.Delete(actor);
+        {
+            CharacterPlan monster_plan;
+            monster_plan.package.id = "official-monster:1004010";
+            monster_plan.package.construction = ConstructionKind::BattleActor;
+            monster_plan.package.monster_id = 1004010;
+            monster_plan.alternate.emplace();
+            monster_plan.alternate->model.model_path = "Monster/Boss.prefab";
+            monster_plan.alternate->model.character_config = "Monster/Boss.json";
+            monster_plan.alternate->initial_state = {true, "StandBy", {}};
+            const auto mid = restored_scene.Add(data.scene, monster_plan);
+            const auto ms = restored_scene.Status(mid);
+            Check(!ms.capabilities.has_exploration && ms.capabilities.has_battle &&
+                  ms.capabilities.default_domain == ActionDomain::Battle &&
+                  !ms.capabilities.supports_follow && !ms.capabilities.supports_gaze);
+            Reject([&] { restored_scene.SetFollow(mid, FollowIntent{FollowMode::Player}); });
+            const auto captured_monster = CaptureSceneLayout(restored_scene, data.scene);
+            Check(captured_monster.characters.size() == 1 &&
+                  std::holds_alternative<BrowseMonster>(captured_monster.characters[0].source) &&
+                  std::get<BrowseMonster>(captured_monster.characters[0].source).id == 1004010);
+            restored_scene.Delete(mid);
+        }
         restored_scene.Shutdown();
     }
 

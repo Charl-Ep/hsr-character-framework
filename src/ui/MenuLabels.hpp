@@ -46,7 +46,28 @@ inline std::string FriendlyName(const api::NpcCatalogRow& p, Language language =
                 if (*name)
                     return name;
             }
+    if (const auto resource = ResourceName(p.character_config); !resource.empty())
+        return resource + " (" + std::to_string(p.id) + ")";
     return Translate(UiText::OfficialNpc, language);
+}
+inline const char* MonsterRankText(api::MonsterRank rank, Language language = DefaultLocale) {
+    switch (rank) {
+    case api::MonsterRank::BigBoss:
+        return Translate(UiText::MonsterRankBigBoss, language);
+    case api::MonsterRank::LittleBoss:
+        return Translate(UiText::MonsterRankLittleBoss, language);
+    case api::MonsterRank::Elite:
+        return Translate(UiText::MonsterRankElite, language);
+    default:
+        return Translate(UiText::MonsterRankRegular, language);
+    }
+}
+inline std::string FriendlyName(const api::MonsterCatalogRow& m, Language language = DefaultLocale) {
+    if (const auto name = OfficialNameText(m.name); !name.empty())
+        return name;
+    if (const auto resource = ResourceName(m.character_config); !resource.empty())
+        return resource + " (" + std::to_string(m.id) + ")";
+    return Translate(UiText::OfficialMonster, language);
 }
 inline bool PlayerGenderDistinct(const api::PlayerCatalogRow& row, const api::CharacterCatalog& catalog) {
     return row.gender != api::CharacterGender::Unspecified &&
@@ -91,9 +112,6 @@ inline std::string SkinName(const api::CharacterSkinRow& skin, const api::Charac
     const auto appearance = OfficialNameText(skin.name);
     return name + " · " + (appearance.empty() ? Translate(UiText::SkinAppearance, language) : appearance);
 }
-inline bool PureNpc(const CharacterPackage& p) {
-    return p.source == SourceKind::Official && !p.appearance;
-}
 template <class Row> std::string SearchNames(const Row& row) {
     std::string names;
     for (const auto& language : AvailableLanguages())
@@ -101,9 +119,10 @@ template <class Row> std::string SearchNames(const Row& row) {
     return names;
 }
 inline const char* SourceMode(const CharacterPackage& p, Language language = DefaultLocale) {
-    return Translate(p.source == SourceKind::External ? UiText::ExternalPackage
-                     : PureNpc(p)                     ? UiText::OfficialNpc
-                                                      : UiText::PlayerMode,
+    return Translate(p.source == SourceKind::External                ? UiText::ExternalPackage
+                     : p.construction == ConstructionKind::BattleActor ? UiText::OfficialMonster
+                     : !p.appearance                                  ? UiText::OfficialNpc
+                                                                      : UiText::PlayerMode,
                      language);
 }
 inline std::string ActorName(const CharacterPackage& p, const api::CharacterCatalog* rows,
@@ -115,6 +134,13 @@ inline std::string ActorName(const CharacterPackage& p, const api::CharacterCata
                 return SkinName(skin, *rows, language);
     if (p.source == SourceKind::External)
         return p.display_name.empty() ? p.id : p.display_name;
+    if (p.construction == ConstructionKind::BattleActor) {
+        if (rows)
+            for (const auto& row : rows->monsters.rows)
+                if (row.id == p.monster_id)
+                    return FriendlyName(row, language);
+        return p.display_name.empty() ? std::string(Translate(UiText::OfficialMonster, language)) : p.display_name;
+    }
     if (rows) {
         if (p.appearance)
             for (const auto& row : rows->players.rows)

@@ -36,6 +36,7 @@ class CharacterSession {
                      CharacterRestoreState restore = {}, VisualProgramBindings bindings = {});
     void Create(const api::NpcCreateInput& input);
     void Create(const api::StoryCreateInput& input);
+    void Create(const api::BattleActorCreateInput& input);
     void Create(api::VisualActorCreateInput input, AppearanceServices services);
     std::uint64_t Queue(ActionDomain domain, ActionRequest action);
     // Correlated to Queue's session-local identity, not the handoff's ticket.
@@ -56,8 +57,8 @@ class CharacterSession {
     bool RequestExpression(const ExpressionSelection &value, std::string &error) {
         return character_.RequestExpression(value, error);
     }
-    void SetModelPartVisible(std::string_view renderer, bool visible) {
-        character_.SetModelPartVisible(renderer, visible);
+    void SetPackageSetting(std::string_view id, const PackageSettingValue& value) {
+        character_.SetPackageSetting(id, value);
     }
     const ModelActionHandoff *Handoff() const {
         return handoff_.get();

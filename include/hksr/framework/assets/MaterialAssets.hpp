@@ -27,6 +27,7 @@ struct MaterialDescription {
     std::vector<std::string> keywords;
     std::vector<MaterialProperty> properties;
     int render_queue = -1;
+    std::vector<std::string> disabled_passes;
 };
 struct MaterialAssets {
     std::vector<TextureDescription> textures;

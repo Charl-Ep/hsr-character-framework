@@ -44,13 +44,15 @@ SceneLayout CaptureSceneLayout(const SceneCharacters& registry, const std::strin
         else if (plan.package_locator && plan.package.source == SourceKind::External) {
             Need(plan.package_locator->expected_package_id == plan.package.id, "package locator identity differs from source");
             row.source = *plan.package_locator;
-        } else if (plan.package.source == SourceKind::Official && !plan.package.appearance && !plan.payload)
+        } else if (plan.package.construction == ConstructionKind::BattleActor && plan.package.monster_id != 0)
+            row.source = BrowseMonster{plan.package.monster_id};
+        else if (plan.package.source == SourceKind::Official && !plan.package.appearance && !plan.payload)
             row.source = BrowseNpc{plan.package.npc_id};
         else
             throw std::runtime_error("layout source identity unavailable for character " + std::to_string(id));
         row.placement = status.placement;
-        row.look = status.look;
-        row.follow = status.follow.intent;
+        row.look = status.capabilities.supports_gaze ? status.look : LookIntent{};
+        row.follow = status.capabilities.supports_follow ? status.follow.intent : FollowIntent{};
         row.enabled = status.enabled;
         row.restore = registry.CaptureRestoreState(id);
         row.task_catalog = status.task_catalog;
@@ -177,8 +179,18 @@ void ValidateSceneLayout(const SceneLayout& layout) {
             Need(!expression->pose || (!expression->pose->empty() && expression->pose->find('\0') == std::string::npos),
                  "invalid expression pose key");
         }
-        for (const auto& renderer : row.restore.hidden_model_parts)
-            Need(!renderer.empty() && renderer.find('\0') == std::string::npos, "invalid saved model part");
+        for (const auto& [setting_id, setting_value] : row.restore.package_settings) {
+            Need(!setting_id.empty() && setting_id.find('\0') == std::string::npos, "invalid saved package setting id");
+            std::visit(
+                [](const auto& v) {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, float>)
+                        Need(std::isfinite(v), "invalid saved package setting number");
+                    else if constexpr (std::is_same_v<T, std::string>)
+                        Need(!v.empty() && v.find('\0') == std::string::npos, "invalid saved package setting choice");
+                },
+                setting_value);
+        }
         Need(row.restore.presentation_phase.find('\0') == std::string::npos, "invalid saved presentation phase");
         Need(row.restore.playback_rate == 1 || row.restore.playback_rate == 2, "playback rate must be 1 or 2");
         if (row.restore.visual_state)
@@ -198,6 +210,8 @@ void ValidateSceneLayout(const SceneLayout& layout) {
             Need(player->key.id != 0, "player source ID must be nonzero");
         if (const auto* skin = std::get_if<BrowseSkin>(&row.source))
             Need(skin->skin_id != 0, "skin source ID must be nonzero");
+        if (const auto* monster = std::get_if<BrowseMonster>(&row.source))
+            Need(monster->id != 0, "monster source ID must be nonzero");
         Need(Finite(row.placement.position) && Finite(row.look.point), "nonfinite layout coordinate");
         Need(std::isfinite(row.look.max_distance) && row.look.max_distance >= 0, "invalid saved gaze distance");
         const auto q = row.placement.rotation;
@@ -292,7 +306,7 @@ bool SameLayout(const SceneLayout& a, const SceneLayout& b) {
     for (std::size_t i = 0; i < a.characters.size(); ++i) {
         const auto& x = a.characters[i];
         const auto& y = b.characters[i];
-        if (x.restore.hidden_model_parts != y.restore.hidden_model_parts ||
+        if (x.restore.package_settings != y.restore.package_settings ||
             bool(x.restore.expression_selection) != bool(y.restore.expression_selection))
             return false;
         if (x.restore.expression_selection &&
@@ -331,6 +345,9 @@ bool SameLayout(const SceneLayout& a, const SceneLayout& b) {
                 return false;
         } else if (const auto* skin = std::get_if<BrowseSkin>(&x.source)) {
             if (skin->skin_id != std::get<BrowseSkin>(y.source).skin_id)
+                return false;
+        } else if (const auto* monster = std::get_if<BrowseMonster>(&x.source)) {
+            if (monster->id != std::get<BrowseMonster>(y.source).id)
                 return false;
         } else if (const auto *locator = std::get_if<PackageLocator>(&x.source)) {
             const auto &other = std::get<PackageLocator>(y.source);

@@ -145,6 +145,7 @@ hksr::framework::ApplicationSnapshot Fixture() {
     actor.controls->live.position = actor.placement.position;
     actor.controls->live.rotation = actor.placement.rotation;
     actor.battle_idle_state = "ConfiguredRest";
+    actor.capabilities.has_battle = true;
     out.characters.push_back(actor);
     out.layouts.available = true;
     out.layouts.sequence = 1;
@@ -155,9 +156,11 @@ hksr::framework::ApplicationSnapshot Fixture() {
     layout.names = {"合影", "舞台布局", "Long named snapshot for layout selection"};
     actor.id = 2;
     actor.package = SourceCatalog::NpcPackage(rows->npcs.rows.front());
+    actor.capabilities.has_battle = false;
     out.characters.push_back(actor);
     actor.id = 3;
     actor.package = skin_package;
+    actor.capabilities.has_battle = true;
     actor.skin_id = 1100101;
     out.characters.push_back(actor);
     return out;
@@ -369,7 +372,7 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
     };
     for (const auto& scenario : std::vector<Scenario>{
              {"actions", ui::MenuPage::Actions, false, 1200, 840},
-             {"outfit", ui::MenuPage::Outfit, false, 1200, 840},
+             {"outfit", ui::MenuPage::PackageSettings, false, 1200, 840},
              {"outfit-actions", ui::MenuPage::Actions, false, 1200, 840},
              {"controls", ui::MenuPage::Controls, false, 1200, 840},
              {"creation", ui::MenuPage::Actions, true, 1200, 840},
@@ -448,7 +451,11 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
         }
         const bool outfit_menu = std::string(scenario.name).find("outfit") == 0;
         if (outfit_menu)
-            snapshot.characters[0].model_parts = {{"PinkSkirt", "Pink skirt test part", true}};
+            snapshot.characters[0].package_settings = {
+                {"PinkSkirt", "Pink skirt test part", "Clothing", "", PackageSettingKind::Toggle, true, true},
+                {"chest", "Chest", "Body", "Morph slider", PackageSettingKind::Slider, 50.f, 0.f, 0.f, 100.f},
+                {"style", "Style", "Clothing", "", PackageSettingKind::Choice, std::string("a"), std::string("a"),
+                 0.f, 0.f, {{"a", "Option A"}, {"b", "Option B"}}}};
         const bool task_menu = std::string(scenario.name).find("tasks") == 0;
         if (task_menu) {
             auto tasks = std::make_shared<CharacterTaskStatus>();
@@ -577,10 +584,11 @@ void TestMenuPreview(ID3D11Device* device, ID3D11DeviceContext* context) {
                 const std::string text = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
                 if (outfit_menu) {
-                    const bool on_outfit = scenario.page == ui::MenuPage::Outfit;
-                    Require((text.find("Pink skirt test part") != std::string::npos) == on_outfit);
+                    const bool on_settings = scenario.page == ui::MenuPage::PackageSettings;
+                    Require((text.find("Pink skirt test part") != std::string::npos) == on_settings);
+                    Require((text.find("Option A") != std::string::npos) == on_settings);
                     Require((text.find(ui::Translate(ui::UiText::PlaybackSpeed, menu.GetLanguage())) !=
-                             std::string::npos) == !on_outfit);
+                             std::string::npos) == !on_settings);
                 }
                 Require(text.find("#1217") == std::string::npos && text.find("#1218") == std::string::npos);
                 Require(text.find("unwanted-bookkeeping") == std::string::npos);

@@ -191,9 +191,31 @@ void ActionPlayback::StartVisual(const VisualState& input, void* animator, void*
             request.expression_transition.value < 0)
             throw std::runtime_error("expression transition unavailable/invalid");
         const auto face = HashName(request.expression.value, objects);
-        next.expression = std::make_shared<api::ExpressionOverride>(OverrideTarget(), animator, face,
-                                                                    request.expression_transition.value, live,
-                                                                    visual_ ? visual_->expression.get() : nullptr);
+        // Faceless actors (e.g. battle monsters with no expression Animator layer)
+        // have zero non-base layers containing the configured expression state.
+        // Skip expression override cleanly while preserving duplicate-layer errors.
+        const auto layer_count = actions_.LayerCount(animator);
+        int face_matches = 0;
+        bool layers_readable = layer_count.read.returned && layer_count.value >= 1;
+        if (layers_readable) {
+            for (int layer = 1; layer < layer_count.value; ++layer) {
+                const auto has = actions_.HasState(animator, layer, face);
+                if (!live()) {
+                    receipt.outcome = ActionOutcome::Cancelled;
+                    return;
+                }
+                if (!has.read.returned) {
+                    layers_readable = false;
+                    break;
+                }
+                if (has.value)
+                    ++face_matches;
+            }
+        }
+        if (!layers_readable || face_matches > 0)
+            next.expression = std::make_shared<api::ExpressionOverride>(OverrideTarget(), animator, face,
+                                                                        request.expression_transition.value, live,
+                                                                        visual_ ? visual_->expression.get() : nullptr);
     }
     if (!live()) {
         receipt.outcome = ActionOutcome::Cancelled;
@@ -208,7 +230,7 @@ void ActionPlayback::StartVisual(const VisualState& input, void* animator, void*
     visual_cancelled_ = false;
     const auto& phase = Phase(request.value, next.phase);
     receipt.hash = {next.body[next.phase], {true, 0}};
-    receipt.call = actions_.PlayFreeStyleState(style, next.body[next.phase], phase.transition.value, 0);
+    receipt.call = PlayBodyState(animator, style, next.body[next.phase], phase.transition.value, 0);
     receipt.outcome = receipt.call.returned ? ActionOutcome::Returned : ActionOutcome::CallFailed;
     if (!live() || !receipt.call.returned) {
         visual_cancelled_ = true;
@@ -290,7 +312,7 @@ void ActionPlayback::TickVisual(void* animator, void* style, const api::WorldFra
         return;
     if (tracking.phase == 0 && tracking.body[1]) {
         const auto call =
-            actions_.PlayFreeStyleState(style, tracking.body[1], tracking.request.value.loop.transition.value, 0);
+            PlayBodyState(animator, style, tracking.body[1], tracking.request.value.loop.transition.value, 0);
         if (Ended() || revision != intent_revision_)
             return;
         if (!call.returned)

@@ -475,6 +475,10 @@ void __fastcall InitGameObject(Node* object, void*) {
 void __fastcall Active(Node* object, bool active, void*) {
     object->active = active;
 }
+void* __fastcall ComponentGameObject(Node* component, void*) {
+    Check(component == &renderer);
+    return &game_object;
+}
 void* __fastcall CloneVisual(Node* object, Node* parent, bool world, void*) {
     Check(object == &prefab && !parent->active && !world);
     game_object.kind = "GameObject";
@@ -1153,6 +1157,41 @@ void TestModelAssets() {
         failed.Close(visuals); game_object.alive = renderer.alive = false;
         for (int i = 0; i < 4 && !failed.Status().closed; ++i) failed.Close(visuals);
         Check(failed.Status().closed && state->prepares == 2 && state->closes == 2 && handles.empty());
+    }
+    {
+        // Toggle off_renderers and shoes_type/off_shoes_type runtime behavior.
+        api::VisualObjects visuals_go({M(InitGameObject), M(Active), M(CloneVisual), M(ComponentGameObject), M(Children)});
+        auto toggle_input = input;
+        framework::PackageSettingDescription sandals;
+        sandals.id = "Sandals";
+        sandals.label = "Sandals";
+        sandals.kind = framework::PackageSettingKind::Toggle;
+        sandals.default_toggle = true;
+        sandals.off_renderers = {toggle_input.manifest.meshes.front().renderer};
+        sandals.shoes_type = "heel";
+        sandals.off_shoes_type = "barefoot";
+        toggle_input.manifest.settings.push_back(std::move(sandals));
+        visual_model.current = &prefab;
+        game_object.active = true;
+        framework::AppearanceModel owned(
+            TestAppearanceProviders(visual_refs, lifetime, renderers, {}, visual_access, admission));
+        owned.Prepare(services, scene, visuals_go, configs, appearance, framework::VisualRoot::Prefab, &toggle_input);
+        Check(owned.Status().prepared && !game_object.active && owned.ActiveShoesType() == std::optional<std::string>("heel"));
+        owned.BeginDirect(visual_component);
+        visual_model.current = &game_object;
+        game_object.parent = nullptr;
+        owned.FinishDirect(true);
+        owned.SetPackageSetting("Sandals", false);
+        Check(game_object.active && owned.ActiveShoesType() == std::optional<std::string>("barefoot"));
+        owned.SetPackageSetting("Sandals", true);
+        Check(!game_object.active && owned.ActiveShoesType() == std::optional<std::string>("heel"));
+        Unload(visual_component, true, &info);
+        owned.OwnerGone();
+        game_object.alive = renderer.alive = false;
+        for (int i = 0; i < 4 && !owned.Status().closed; ++i)
+            owned.Close(visuals_go);
+        Check(owned.Status().closed && handles.empty() && source_loads == source_releases);
+        game_object.active = true;
     }
     // Source selection, private appearance and extra events share one actual
     // api::EntityCreationSession. These checks exercise production coordinators, not an

@@ -30,6 +30,11 @@ ModelActionHandoff::ModelActionHandoff(CharacterInstance& character, api::Entity
     actions_.ConfigureVoices(voice_avatar, std::move(voice_source), std::move(services.voice),
                              std::move(services.ready_voice));
     actions_.ConfigureClipDriver(std::move(services.clip_driver));
+    if (fixed_domain_) {
+        status_.ready_domain = *fixed_domain_;
+        actions_.SetCompletionState(*fixed_domain_ == ActionDomain::Battle ? initial_state_name_ : std::string{});
+        actions_.SetPresentationDomain(*fixed_domain_ == ActionDomain::Battle);
+    }
 }
 void ModelActionHandoff::ConfigureClipCues(NpcActionTransitions transitions) {
     actions_.ConfigureClipCues(
@@ -442,7 +447,8 @@ void ModelActionHandoff::Service(const api::WorldFrame& frame, AppearanceService
                 plan.reload = !fixed_domain_ &&
                               !(status_.phase == HandoffPhase::Ready && status_.ready_domain == active_->domain);
                 plan.require_animator = active_->domain == ActionDomain::Battle || !character_.AppearanceConsumer();
-                plan.initialize = active_->domain == ActionDomain::Battle && !initial_state_name_.empty();
+                plan.initialize =
+                    active_->domain == ActionDomain::Battle && !initial_state_name_.empty() && !fixed_domain_;
                 initial_requested_ = false;
                 if (plan.reload) {
                     actions_.CancelVoices();

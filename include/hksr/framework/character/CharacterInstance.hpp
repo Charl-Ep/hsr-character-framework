@@ -47,6 +47,7 @@ class CharacterInstance {
     bool PrepareSkinBaseline(const api::WorldFrame &, AppearanceServices);
     void Create(const api::NpcCreateInput& input);
     void Create(const api::StoryCreateInput& input);
+    void Create(const api::BattleActorCreateInput& input);
     void Create(api::VisualActorCreateInput, AppearanceServices, const std::string& prefab);
     void Create(api::VisualActorCreateInput, AppearanceServices, const Appearance&, VisualRoot,
                 const ModelAssetInput*);
@@ -70,9 +71,9 @@ class CharacterInstance {
         return npc_->Status();
     }
     void ResetSecondaryMotionAfterPlacement() const;
-    const std::vector<ModelPartVisibility>* ModelParts() const;
+    const std::vector<PackageSettingState>* PackageSettings() const;
     const SegmentContactStatus* ContactStatus() const;
-    void SetModelPartVisible(std::string_view renderer, bool visible);
+    void SetPackageSetting(std::string_view id, const PackageSettingValue& value);
     const NpcAppearance* AppearanceConsumer() const {
         return appearance_.get();
     }
@@ -125,6 +126,8 @@ class CharacterInstance {
     std::unique_ptr<PrivateVisual> direct_visual_;
     std::unique_ptr<AppearanceModel> direct_appearance_;
     std::optional<api::ExplorationCarrierConfig> exploration_carrier_;
+    std::string default_shoes_type_;
+    std::string applied_shoes_type_;
     std::unique_ptr<api::NpcEventSupplement> events_;
     std::unique_ptr<NpcModels> alternate_;
     std::uint32_t avatar_id_ = 0;

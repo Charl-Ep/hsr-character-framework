@@ -16,26 +16,40 @@ void Menu::Actions(ApplicationService &host, const ApplicationSnapshot &snapshot
             ImGui::SameLine();
     }
     Expressions(host, selected);
-    const bool npc = PureNpc(selected.package);
+    const auto& caps = selected.capabilities;
     for (const auto &error : selected.action_package_errors)
         Text(error);
     if (action_actor_ != actor_ || action_generation_ != selected.creations) {
         action_actor_ = actor_;
         action_generation_ = selected.creations;
-        action_view_ = !npc && selected.handoff && selected.handoff->ready_domain == ActionDomain::Battle
-                           ? ActionView::Battle
-                           : ActionView::Exploration;
+        const auto domain = (selected.handoff && selected.handoff->ready_domain)
+                                ? *selected.handoff->ready_domain
+                                : caps.default_domain;
+        action_view_ = domain == ActionDomain::Battle ? ActionView::Battle : ActionView::Exploration;
     }
-    if (!npc) {
+    if (!caps.has_exploration && action_view_ == ActionView::Exploration)
+        action_view_ = ActionView::Battle;
+    if (!caps.has_battle && action_view_ == ActionView::Battle)
+        action_view_ = ActionView::Exploration;
+    const bool show_category_bar = (caps.has_exploration && caps.has_battle)
+#if HKSR_DEVELOPMENT
+                                   || true
+#endif
+        ;
+    if (show_category_bar) {
+        bool first_category = true;
         auto category = [&](UiText label, ActionView view) {
+            if (!first_category)
+                ImGui::SameLine();
+            first_category = false;
             if (ImGui::RadioButton(L(label), action_view_ == view))
                 action_view_ = view;
         };
-        category(UiText::Exploration, ActionView::Exploration);
-        ImGui::SameLine();
-        category(UiText::Battle, ActionView::Battle);
+        if (caps.has_exploration)
+            category(UiText::Exploration, ActionView::Exploration);
+        if (caps.has_battle)
+            category(UiText::Battle, ActionView::Battle);
 #if HKSR_DEVELOPMENT
-        ImGui::SameLine();
         category(UiText::ActionPreviews, ActionView::Preview);
 #endif
     }
@@ -82,7 +96,7 @@ void Menu::Actions(ApplicationService &host, const ApplicationSnapshot &snapshot
     int shown = 0;
     for (const auto& original : entries) {
         const auto entry = task_settings_.Apply(variant_settings_.Apply(original, actor_, selected.creations));
-        if (!ActionVisible(entry, npc, action_view_, HKSR_DEVELOPMENT != 0, show_unavailable_tasks_))
+        if (!ActionVisible(entry, caps, action_view_, HKSR_DEVELOPMENT != 0, show_unavailable_tasks_))
             continue;
         auto label = entry.recovery ? std::string(T(UiText::RecoverReaction)) + " · " + entry.label : entry.label;
         if (entry.kind == CharacterTaskKind::Idle)

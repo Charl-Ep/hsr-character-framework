@@ -7,6 +7,7 @@
 #include <hksr/framework/assets/ModelTargets.hpp>
 #include <hksr/control/LookSupport.hpp>
 #include <hksr/animation/ActorExpressionProfile.hpp>
+#include <map>
 #include <optional>
 
 namespace hksr::framework {
@@ -37,14 +38,16 @@ class AppearanceModel {
     AppearanceModel& operator=(const AppearanceModel&) = delete;
     void Prepare(ModelAssetServices services, const api::SceneObjects& scene, const api::VisualObjects& visuals,
                  const api::AdventureConfig& config, const Appearance& source, VisualRoot root,
-                 const ModelAssetInput* payload, const api::LocalAssetBundle::Factory& bundles = {});
+                 const ModelAssetInput* payload, const api::LocalAssetBundle::Factory& bundles = {},
+                 const api::ArtAssemblySession::Factory& art_assembly = {});
     void PrepareLookSupport(api::LookSupportServices services, const std::string& npc_prefab_path,
                             const api::LookSupport::Factory& factory);
     void Submit(api::ManagedObjects& objects, api::CharacterModelComponent* model);
     void BeginDirect(api::CharacterModelComponent* model);
     void FinishDirect(bool attached);
-    void SetPartVisible(std::string_view renderer, bool visible);
-    const std::vector<ModelPartVisibility>& Parts() const { return parts_; }
+    void SetPackageSetting(std::string_view id, const PackageSettingValue& value);
+    const std::vector<PackageSettingState>& PackageSettings() const { return settings_; }
+    std::optional<std::string> ActiveShoesType() const;
     void ResetSecondaryMotionAfterPlacement();
     void OwnerGone();  // actual model/entity lifetime ended, not a failed request
     void Superseded(); // replacement only: no permission to destroy adopted Art
@@ -79,12 +82,34 @@ class AppearanceModel {
     std::unique_ptr<api::LookSupport> look_;
     std::unique_ptr<api::MaterialConsumerDrain> material_consumers_;
     std::unique_ptr<api::ArtSecondaryMotion> secondary_motion_;
-    std::vector<api::SpringPoseTarget> segment_targets_;
-    api::SpringPostUpdate segment_update_;
+    std::vector<api::SegmentContactBinding> segment_contacts_;
+    std::vector<std::function<void()>> segment_resets_;
     void StopSegmentContact() noexcept;
     void ReportSegmentContact(const char*);
     std::optional<api::VisualObjects> part_objects_;
-    std::vector<ModelPartVisibility> parts_;
+    struct SettingBinding {
+        std::vector<std::string> toggle_renderers;
+        std::vector<std::string> toggle_off_renderers;
+        std::string toggle_shoes_type;
+        std::string toggle_off_shoes_type;
+        std::vector<std::vector<std::string>> choice_renderers;
+        std::vector<std::string> choice_shoes_types;
+        std::vector<std::pair<void*, std::int32_t>> positive_shapes;
+        std::vector<std::pair<void*, std::int32_t>> negative_shapes;
+    };
+    struct BoundAngleBlendShape {
+        AngleBlendShapeDriver driver;
+        std::vector<std::pair<void*, std::int32_t>> targets;
+    };
+    std::vector<PackageSettingState> settings_;
+    std::vector<SettingBinding> setting_bindings_;
+    std::map<std::string, bool> applied_renderer_visibility_;
+    std::vector<TwistBoneDriver> twist_drivers_;
+    std::vector<FollowerBoneDriver> follower_drivers_;
+    std::vector<BoundAngleBlendShape> angle_shape_drivers_;
+    std::vector<DampedOscillatorDriver> oscillator_drivers_;
+    void ApplyBlendShapeAt(std::size_t index);
+    void ApplyRendererVisibility(bool strict);
     bool consumer_arm_attempted_ = false;
     bool direct_ = false;
     ExpressionProfileRuntime *expression_ = nullptr; // actor owner outlives all private Art incarnations

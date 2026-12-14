@@ -5,9 +5,11 @@
 #include <hksr/unity/AssetLeases.hpp>
 #include <hksr/unity/LocalAssetBundle.hpp>
 #include <hksr/unity/OwnedUnityObjects.hpp>
+#include <hksr/model/ArtAssembly.hpp>
 #include <hksr/managed/ManagedObjects.hpp>
 #include <hksr/managed/ManagedArrays.hpp>
 #include <hksr/unity/SceneObjects.hpp>
+#include <map>
 
 namespace hksr::framework {
 
@@ -40,6 +42,12 @@ class PrivateVisual {
                           const api::ManagedArrays& arrays, const api::VisualObjects& visuals,
                           const std::string& prefab_path, VisualRoot root, const std::string& bundle = {},
                           const api::LocalAssetBundle::Factory& bundles = {});
+    BindingResult PrepareIndependent(api::ManagedObjects& objects, const api::SceneObjects& scene,
+                                     const api::VisualObjects& visuals, const api::ArtAssemblyInput& input,
+                                     const api::ArtAssemblySession::Factory& factory);
+    const std::map<std::string, void*>& IndependentRenderers() const noexcept {
+        return independent_renderers_;
+    }
     // Call immediately BEFORE official Supply, even when that call later faults.
     // From here we may not destroy Art or its nonempty parent independently.
     void BeginSupply();
@@ -65,6 +73,8 @@ class PrivateVisual {
     std::unique_ptr<api::AssetLeases> leases_;
     std::unique_ptr<api::OwnedUnityObjects> native_;
     std::unique_ptr<api::LocalAssetBundle> bundle_;
+    std::unique_ptr<api::ArtAssemblySession> art_session_;
+    std::map<std::string, void*> independent_renderers_;
     std::vector<api::ManagedRootId> root_ids_;
     PrivateVisualStatus status_;
 };

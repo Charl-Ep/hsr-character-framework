@@ -13,7 +13,7 @@ if(NOT result EQUAL 0)
 endif()
 string(REPLACE "\r" "" members "${members}")
 string(REPLACE "\n" ";" members "${members}")
-foreach(required Hksr.Api.dll Hksr.CharacterFramework.dll package.json LICENSE AudioCatalog/events.json
+foreach(required Hksr.CharacterFramework.dll hksr-mod.json package.json LICENSE AudioCatalog/events.json
                  Assets/exploration-base-controller.bundle
                  ActionPackages/README.md ActionPackages/official-girl-npc-actions/npc-actions.json
                  FORMAT.md docs/secondary-motion.md docs/rendering-operations.md docs/effect-layouts.md
@@ -23,6 +23,9 @@ foreach(required Hksr.Api.dll Hksr.CharacterFramework.dll package.json LICENSE A
     endif()
 endforeach()
 foreach(member IN LISTS members)
+    if(member MATCHES "(^|/)Hksr\\.Api\\.dll$|(^|/)licenses/HksrApi(/|$)")
+        message(FATAL_ERROR "Plugin package must NOT bundle Hksr.Api.dll or SDK licenses (owned by HksrModHost): ${member}")
+    endif()
     if(member MATCHES "(RuntimeInspection|runtime-inspection|framework-runtime\\.log|http-settings\\.cfg|(^|/)layouts/|VISUAL_PROGRAMS\\.json|(^|/)(TaskCatalogs|VisualPrograms)/)")
         message(FATAL_ERROR "Unexpected runtime/development data in package: ${member}")
     endif()
@@ -81,9 +84,16 @@ string(JSON flavor GET "${metadata}" build_flavor)
 if(NOT flavor STREQUAL "runtime")
     message(FATAL_ERROR "Product package has wrong build flavor: ${flavor}")
 endif()
-execute_process(COMMAND "${LOADER}" "${output}/unpacked/CharacterFramework/Hksr.CharacterFramework.dll" runtime
+file(READ "${output}/unpacked/CharacterFramework/hksr-mod.json" mod_manifest)
+string(JSON mod_id GET "${mod_manifest}" id)
+string(JSON mod_dll GET "${mod_manifest}" entry_dll)
+string(JSON req_api GET "${mod_manifest}" requires hksr_api)
+if(NOT mod_id STREQUAL "character-framework" OR NOT mod_dll STREQUAL "Hksr.CharacterFramework.dll" OR req_api STREQUAL "")
+    message(FATAL_ERROR "Invalid hksr-mod.json metadata in package")
+endif()
+execute_process(COMMAND "${LOADER}" "${output}/unpacked/CharacterFramework/Hksr.CharacterFramework.dll" runtime "${API_DLL}"
     RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Packaged DLL loading failed: ${out}\n${err}")
 endif()
-message(STATUS "Product archive contents and independent DLL loading passed")
+message(STATUS "Product archive contents (Hksr.Api.dll excluded) and pre-loaded SDK DLL test passed")

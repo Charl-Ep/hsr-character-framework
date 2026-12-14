@@ -195,7 +195,7 @@ void LayoutController::Install(Map& map) {
             restore.presentation_phase = saved.restore.presentation_phase;
             restore.playback_rate = saved.restore.playback_rate;
             restore.expression_selection = saved.restore.expression_selection;
-            restore.hidden_model_parts = saved.restore.hidden_model_parts;
+            restore.package_settings = saved.restore.package_settings;
             auto restored_action = std::move(map.actions[i]);
             if (restored_action && IsDefaultExplorationAction(*restored_action))
                 restored_action.reset();
@@ -219,15 +219,20 @@ void LayoutController::Install(Map& map) {
                 RemapTaskTargets(task, keys);
                 characters_.RestoreTask(map.added[i], std::move(task));
             }
-            auto look = map.incoming->characters[i].look;
-            if (look.mode == LookMode::Instance)
-                look.target = keys.at(look.target);
-            characters_.Look(map.added[i], look);
-            auto follow = map.incoming->characters[i].follow;
-            if (follow.mode == FollowMode::Instance)
-                follow.target = keys.at(follow.target);
-            if (follow != FollowIntent{})
-                characters_.SetFollow(map.added[i], follow);
+            const auto caps = characters_.Status(map.added[i]).capabilities;
+            if (caps.supports_gaze) {
+                auto look = map.incoming->characters[i].look;
+                if (look.mode == LookMode::Instance)
+                    look.target = keys.at(look.target);
+                characters_.Look(map.added[i], look);
+            }
+            if (caps.supports_follow) {
+                auto follow = map.incoming->characters[i].follow;
+                if (follow.mode == FollowMode::Instance)
+                    follow.target = keys.at(follow.target);
+                if (follow != FollowIntent{})
+                    characters_.SetFollow(map.added[i], follow);
+            }
         }
         if (!map.incoming->follow_formation_id.empty())
             characters_.SetActiveFollowFormation(map.incoming->follow_formation_id);

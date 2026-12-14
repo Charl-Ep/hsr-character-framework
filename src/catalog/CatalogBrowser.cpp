@@ -125,14 +125,16 @@ void CatalogBrowser::BeginSource(const BrowseSource& source) {
                     }
                 if (count != 1)
                     throw std::runtime_error(count ? "selected NPC ID has multiple rows" : "selected NPC ID absent");
-                preparation_->Package(SourceCatalog::NpcPackage(*row));
+                preparation_->Package(preparation_->Catalog().ResolveNpcPackage(*row));
             } else if constexpr (std::is_same_v<T, BrowsePlayer>)
                 preparation_->Player(input.key);
             else if constexpr (std::is_same_v<T, BrowseSkin>) {
                 if (!readers_.prepare_skin)
                     throw std::runtime_error("skin preparation service unavailable");
                 preparation_->Skin(readers_.prepare_skin(input.skin_id));
-            } else
+            } else if constexpr (std::is_same_v<T, BrowseMonster>)
+                preparation_->Monster(input.id);
+            else
                 preparation_->Package(input);
         },
         source);

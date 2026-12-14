@@ -12,7 +12,7 @@ namespace hksr::framework {
 enum class SourceKind { Official, External };
 enum class CarrierKind { Inherited, Exploration, DirectVisual };
 enum class ShapeData { None, MatchingTemplate };
-enum class ConstructionKind { MapNpc, StoryActor };
+enum class ConstructionKind { MapNpc, StoryActor, BattleActor };
 enum class AppearanceRoot { UniqueAnimator, Prefab };
 struct DirectVisualSource {
     std::string freestyle_character, freestyle_config;
@@ -29,6 +29,12 @@ struct Appearance {
     AppearanceRoot visual_root = AppearanceRoot::UniqueAnimator;
     std::optional<api::VisualActorCapsule> body_collider;
     std::string art_bundle;
+    // Schema 3 pure-code independent Art assembly (zero template_prefab).
+    bool independent_art = false;
+    std::string skeleton_file;
+    std::string components_file;
+    std::string avatar_bundle;
+    std::string avatar_asset;
 };
 inline std::string BuiltinArchetypeActionPackageId(api::ExplorationArchetype archetype) {
     return std::string("official-") + api::ExplorationArchetypeName(archetype) + "-npc-actions";
@@ -38,9 +44,11 @@ struct CharacterPackage {
     std::uint32_t npc_id = 0;
     SourceKind source = SourceKind::Official;
     std::optional<Appearance> appearance;
-    // Selected official Avatar identity, not the NPC carrier ID. Zero for
-    // pure NPC/authored packages which have not selected an official Avatar.
+    // Selected official Avatar identity (also resolved for Trailblazer official
+    // NPCs whose dynamic outfit assembly requires an explicit gender/path ID).
     std::uint32_t avatar_id = 0;
+    // Selected official MonsterTemplateID for standalone Battle enemy actors.
+    std::uint32_t monster_id = 0;
     ConstructionKind construction = ConstructionKind::MapNpc;
     std::vector<std::string> action_packages;
     bool action_packages_set = false;

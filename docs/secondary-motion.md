@@ -28,13 +28,17 @@ The rig prepares only on an inactive private Art before Supply. Construction fai
 
 ## Segment contact
 
-Optional `segment_contact` applies a post-update bone-segment contact correction after standalone Spring simulation writes its pose:
+Optional `segment_contact` applies post-update bone-segment contact correction after standalone Spring simulation writes its pose. It accepts either a **single zone object** or a **non-empty array of zone objects** (for independent cloth zones such as a skirt ring plus an open cloak/coat panel):
 
 | Field | Requirement |
 |---|---|
 | `basis` | Art-relative Transform parenting the selected cloth roots |
-| `chains` | Ring-ordered array of `{ "id", "outward": [x, y, z] }` (basis-local outward vectors; all chains must share the same node count including terminal nodes) |
+| `chains` | Ordered array of `{ "id", "outward": [x, y, z] }` (basis-local outward vectors; all chains in a zone must share the same node count including terminal nodes; at least 3 chains when `closed` is `true`, at least 2 when `closed` is `false`) |
 | `colliders` | Array of authored capsule collider IDs from `colliders[]` |
 | `bridges` | Optional array of cross-bone capsules `{ "first": { "bone", "offset": [x, y, z] }, "second": { "bone", "offset": [x, y, z] }, "radius": r }` (each offset local to its bone) |
+| `closed` | Optional boolean (default `true`): `true` closes the ring between the last and first chain (skirts/dresses); `false` builds an open strip without a closing wall between the ends (cloaks/aprons/split coat panels) |
+| `margin` | Optional non-negative clearance margin in meters (`>= 0`, default `0.005`) |
+| `drape` | Optional non-negative gravity drape stiffness (`0..1`, default `0.08`; `0` disables gravity drape relaxation) |
+| `smoothing` | Optional 60 Hz reference temporal smoothing base (`0..0.98`, default `0.90`; frame-rate normalized by real frame delta; `0` disables temporal filtering) |
 
-Unknown fields in `segment_contact` are reported during package loading. Corrections adjust local rotations on the private Art and detach before model release; invalid optional contact data is reported independently of the native spring rig.
+Unknown fields in `segment_contact` are reported during package loading. Corrections adjust local rotations on the private Art, reset temporal state automatically on placement/teleport, and detach before model release; invalid optional contact data is reported independently of the native spring rig.

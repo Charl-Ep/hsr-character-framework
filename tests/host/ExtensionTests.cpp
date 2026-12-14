@@ -13,13 +13,17 @@ void Check(bool ok, const char* text) {
 int wmain(int argc, wchar_t** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     try {
-        Check(argc == 2 || argc == 3, "Expected Framework DLL path and optional runtime/research build flavor");
+        Check(argc >= 2 && argc <= 4,
+              "Expected Framework DLL path, optional runtime/research build flavor, and optional Hksr.Api.dll path");
         const auto path = std::filesystem::absolute(argv[1]);
-        const auto api = LoadLibraryW((path.parent_path() / L"Hksr.Api.dll").c_str());
+        const auto api_path = (argc == 4) ? std::filesystem::absolute(argv[3]) : (path.parent_path() / L"Hksr.Api.dll");
+        const auto api = LoadLibraryW(api_path.c_str());
         Check(api != nullptr, "load SDK");
         const auto module = LoadLibraryW(path.c_str());
         Check(module != nullptr, "load Framework");
         Check(!GetProcAddress(module, "XXMI_QueryExtension"), "Framework still exports XXMI ABI");
+        Check(GetProcAddress(module, "HksrPlugin_Init") && GetProcAddress(module, "HksrPlugin_Shutdown"),
+              "ModHost plugin exports absent");
         auto stop = reinterpret_cast<void(__cdecl*)()>(GetProcAddress(module, "HksrFramework_RequestStop"));
         auto done = reinterpret_cast<unsigned(__cdecl*)()>(GetProcAddress(module, "HksrFramework_WorkerStopped"));
         Check(stop && done, "standalone lifecycle exports absent");
@@ -34,7 +38,7 @@ int wmain(int argc, wchar_t** argv) {
                 Sleep(10);
         }
         Check(waiting && !done(), "autostart without a Present did not reach module waiting");
-        if (argc == 3) {
+        if (argc >= 3) {
             const std::wstring flavor = argv[2];
             Check(flavor == L"runtime" || flavor == L"research", "unknown expected build flavor");
             std::ifstream log(path.parent_path() / L"framework-runtime.log");

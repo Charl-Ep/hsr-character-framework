@@ -1,0 +1,495 @@
+{
+  "format": "hksr.archetype-defaults",
+  "schema": 1,
+  "face_animator_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP",
+  "face_renderer_name": "Face",
+  "mask_renderer_name": "Face_Mask",
+  "look_at": {
+    "fade_in": 0.5,
+    "fade_out": 0.5,
+    "speed": 3.0,
+    "stop_speed": -1.0,
+    "up_down_filter": 0.5,
+    "left_right_filter": 0.05999999865889549,
+    "head_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M",
+    "left_shoulder_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Scapula_L/Shoulder_L",
+    "right_shoulder_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Scapula_R/Shoulder_R",
+    "spine_num": 4,
+    "body_weight": 0.30000001192092896,
+    "head_weight": 1.0,
+    "body_rot_max": 180.0,
+    "head_rot_max": 180.0,
+    "body_pitch_up": 0.25,
+    "body_pitch_down": 1.0,
+    "head_pitch": 1.0,
+    "body_default_fwd": 0.5,
+    "head_default_fwd": 1.0,
+    "use_new_rot": false,
+    "normalize_target": false,
+    "upright_curve": [
+      {
+        "time": 0.0,
+        "value": 0.0,
+        "in_tangent": 0.0,
+        "out_tangent": 0.0
+      },
+      {
+        "time": 1.0,
+        "value": 0.5,
+        "in_tangent": 0.0,
+        "out_tangent": 0.0
+      }
+    ],
+    "pitch_up": 30.0,
+    "pitch_down": 30.0,
+    "yaw_left": 60.0,
+    "yaw_right": 60.0
+  },
+  "capsule_occlusion": {
+    "scale": 1.0,
+    "capsules": [
+      {
+        "bone_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M",
+        "center": [
+          -0.07999999821186066,
+          -0.019999999552965164,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.6000000238418579,
+        "radius": 0.2800000011920929,
+        "radius_z": 0.2800000011920929
+      },
+      {
+        "bone_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M",
+        "center": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.6200000047683716,
+        "radius": 0.20000000298023224,
+        "radius_z": 0.20000000298023224
+      },
+      {
+        "bone_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Scapula_L/Shoulder_L",
+        "center": [
+          0.07000000029802322,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.5400000214576721,
+        "radius": 0.10000000149011612,
+        "radius_z": 0.10000000149011612
+      },
+      {
+        "bone_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Scapula_R/Shoulder_R",
+        "center": [
+          -0.07000000029802322,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.5400000214576721,
+        "radius": 0.10000000149011612,
+        "radius_z": 0.10000000149011612
+      },
+      {
+        "bone_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Scapula_L/Shoulder_L/Elbow_L",
+        "center": [
+          0.09000000357627869,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.5,
+        "radius": 0.05999999865889549,
+        "radius_z": 0.05999999865889549
+      },
+      {
+        "bone_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Scapula_R/Shoulder_R/Elbow_R",
+        "center": [
+          -0.09000000357627869,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.5,
+        "radius": 0.05999999865889549,
+        "radius_z": 0.05999999865889549
+      },
+      {
+        "bone_path": "Main/Root_M/Hip_L",
+        "center": [
+          0.15000000596046448,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 1.0700000524520874,
+        "radius": 0.14000000059604645,
+        "radius_z": 0.14000000059604645
+      },
+      {
+        "bone_path": "Main/Root_M/Hip_R",
+        "center": [
+          -0.15000000596046448,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 1.2000000476837158,
+        "radius": 0.14000000059604645,
+        "radius_z": 0.14000000059604645
+      },
+      {
+        "bone_path": "Main/Root_M/Hip_L/Knee_L",
+        "center": [
+          0.20000000298023224,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.949999988079071,
+        "radius": 0.07999999821186066,
+        "radius_z": 0.07999999821186066
+      },
+      {
+        "bone_path": "Main/Root_M/Hip_R/Knee_R",
+        "center": [
+          -0.20000000298023224,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.949999988079071,
+        "radius": 0.07999999821186066,
+        "radius_z": 0.07999999821186066
+      },
+      {
+        "bone_path": "Main/Root_M/Hip_L/Knee_L/Ankle_L/Toes_L",
+        "center": [
+          -0.05000000074505806,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.30000001192092896,
+        "radius": 0.03999999910593033,
+        "radius_z": 0.03999999910593033
+      },
+      {
+        "bone_path": "Main/Root_M/Hip_R/Knee_R/Ankle_R/Toes_R",
+        "center": [
+          0.05000000074505806,
+          0.0,
+          0.0
+        ],
+        "direction": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "length": 0.30000001192092896,
+        "radius": 0.03999999910593033,
+        "radius_z": 0.03999999910593033
+      }
+    ]
+  },
+  "emo_eye": {
+    "origin_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M",
+    "left_eye_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP/joint_face/eye_All_L/eye_L",
+    "right_eye_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP/joint_face/eye_All_R/eye_R",
+    "left_eye_end_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP/joint_face/eye_All_L/eye_L/eyeEnd_L",
+    "right_eye_end_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP/joint_face/eye_All_R/eye_R/eyeEnd_R",
+    "left_eye_end01_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP/joint_face/eye_All_L/eye_L/eyeEnd_L/eyeEnd_01_L",
+    "right_eye_end01_path": "Main/Root_M/Spine1_M/Spine2_M/Chest_M/Neck_M/Head_M/joint_skin_GRP/joint_face/eye_All_R/eye_R/eyeEnd_R/eyeEnd_01_R",
+    "stop_time": 0.25,
+    "blink_eye_x_rot": 6.0,
+    "use_rot_z": false,
+    "axis_x_range": [
+      -2.0,
+      2.0
+    ],
+    "axis_y_range": [
+      -5.0,
+      5.0
+    ],
+    "speed": [
+      10000.0,
+      10000.0
+    ],
+    "forward_range": [
+      3.0,
+      3.0
+    ]
+  },
+  "expression_masks": {
+    "left_eye": [
+      "",
+      "joint_face",
+      "joint_face/eye_All_L",
+      "joint_face/eye_All_L/eye_L",
+      "joint_face/eye_All_L/eye_L/eyeEnd_L",
+      "joint_face/eye_All_L/eye_L/eyeEnd_L/eyeEnd_01_L",
+      "joint_face/eye_All_L/eyeconner_inn_L",
+      "joint_face/eye_All_L/eyeconner_out_L",
+      "joint_face/eye_All_L/eyedn_inn_L",
+      "joint_face/eye_All_L/eyedn_M_L",
+      "joint_face/eye_All_L/eyedn_out_L",
+      "joint_face/eye_All_L/eyeup_inn_L",
+      "joint_face/eye_All_L/eyeup_M_L",
+      "joint_face/eye_All_L/eyeup_out_L",
+      "joint_face/nosemid_M",
+      "joint_face/orbit_L",
+      "joint_face/socketUpper_L"
+    ],
+    "right_eye": [
+      "",
+      "joint_face",
+      "joint_face/eye_All_R",
+      "joint_face/eye_All_R/eye_R",
+      "joint_face/eye_All_R/eye_R/eyeEnd_R",
+      "joint_face/eye_All_R/eye_R/eyeEnd_R/eyeEnd_01_R",
+      "joint_face/eye_All_R/eyeconner_inn_R",
+      "joint_face/eye_All_R/eyeconner_out_R",
+      "joint_face/eye_All_R/eyedn_inn_R",
+      "joint_face/eye_All_R/eyedn_M_R",
+      "joint_face/eye_All_R/eyedn_out_R",
+      "joint_face/eye_All_R/eyeup_inn_R",
+      "joint_face/eye_All_R/eyeup_M_R",
+      "joint_face/eye_All_R/eyeup_out_R",
+      "joint_face/nosemid_M",
+      "joint_face/orbit_R",
+      "joint_face/socketUpper_R"
+    ],
+    "eye": [
+      "",
+      "joint_face",
+      "joint_face/eye_All_L",
+      "joint_face/eye_All_L/eye_L",
+      "joint_face/eye_All_L/eye_L/eyeEnd_L",
+      "joint_face/eye_All_L/eyeconner_inn_L",
+      "joint_face/eye_All_L/eyeconner_out_L",
+      "joint_face/eye_All_L/eyedn_inn_L",
+      "joint_face/eye_All_L/eyedn_M_L",
+      "joint_face/eye_All_L/eyedn_out_L",
+      "joint_face/eye_All_L/eyeup_inn_L",
+      "joint_face/eye_All_L/eyeup_M_L",
+      "joint_face/eye_All_L/eyeup_out_L",
+      "joint_face/eye_All_R",
+      "joint_face/eye_All_R/eye_R",
+      "joint_face/eye_All_R/eye_R/eyeEnd_R",
+      "joint_face/eye_All_R/eyeconner_inn_R",
+      "joint_face/eye_All_R/eyeconner_out_R",
+      "joint_face/eye_All_R/eyedn_inn_R",
+      "joint_face/eye_All_R/eyedn_M_R",
+      "joint_face/eye_All_R/eyedn_out_R",
+      "joint_face/eye_All_R/eyeup_inn_R",
+      "joint_face/eye_All_R/eyeup_M_R",
+      "joint_face/eye_All_R/eyeup_out_R",
+      "joint_face/nosemid_M",
+      "joint_face/orbit_L",
+      "joint_face/orbit_R",
+      "joint_face/socketUpper_L",
+      "joint_face/socketUpper_R"
+    ],
+    "left_brow": [
+      "",
+      "joint_face",
+      "joint_face/brow_Inn_L",
+      "joint_face/brow_M",
+      "joint_face/brow_Mid_L",
+      "joint_face/brow_Out_L",
+      "joint_face/eyebrow_Inn_L",
+      "joint_face/eyebrow_Mid_L",
+      "joint_face/eyebrow_Out_L"
+    ],
+    "right_brow": [
+      "",
+      "joint_face",
+      "joint_face/brow_Inn_R",
+      "joint_face/brow_M",
+      "joint_face/brow_Mid_R",
+      "joint_face/brow_Out_R",
+      "joint_face/eyebrow_Inn_R",
+      "joint_face/eyebrow_Mid_R",
+      "joint_face/eyebrow_Out_R"
+    ],
+    "mouth": [
+      "",
+      "joint_face",
+      "joint_face/chhek_L",
+      "joint_face/chhek_R",
+      "joint_face/DownTeeth",
+      "joint_face/JawdnEnd_M",
+      "joint_face/JawupeerEnd_M",
+      "joint_face/lipConner_L",
+      "joint_face/lipConner_R",
+      "joint_face/lipLower_00_L",
+      "joint_face/lipLower_00_R",
+      "joint_face/lipLower_01_L",
+      "joint_face/lipLower_01_R",
+      "joint_face/lipLower_M",
+      "joint_face/lipUpper_00_L",
+      "joint_face/lipUpper_00_R",
+      "joint_face/lipUpper_01_L",
+      "joint_face/lipUpper_01_R",
+      "joint_face/lipUpper_M",
+      "joint_face/mouthLower_M",
+      "joint_face/mouthUpper_01_L",
+      "joint_face/mouthUpper_01_R",
+      "joint_face/mouthUpper_02_L",
+      "joint_face/mouthUpper_02_R",
+      "joint_face/mouthUpper_03_L",
+      "joint_face/mouthUpper_03_R",
+      "joint_face/nosetip_M",
+      "joint_face/tongue_01",
+      "joint_face/tongue_01/tongue_02",
+      "joint_face/tongue_01/tongue_02/tongue_03",
+      "joint_face/tongue_01/tongue_02/tongue_03/tongue_04",
+      "joint_face/UpTeeth"
+    ]
+  },
+  "expression_defaults": {
+    "brow": "Emo_Girl_Brow_02_Default",
+    "eye": "Emo_Girl_Eye_02_Default",
+    "mouth": "Emo_Girl_Mouth_00_Default",
+    "eye_close": "Emo_Girl_Eye_02_Blink"
+  },
+  "brow_clips": [
+    "Emo_Girl_Brow_02_Angry",
+    "Emo_Girl_Brow_02_Default",
+    "Emo_Girl_Brow_02_Doubt",
+    "Emo_Girl_Brow_02_Down",
+    "Emo_Girl_Brow_02_Gentle",
+    "Emo_Girl_Brow_02_Shy",
+    "Emo_Girl_Brow_02_Surprise",
+    "Emo_Girl_Brow_02_Trouble",
+    "Emo_Girl_Brow_02_Up"
+  ],
+  "eye_clips": [
+    "Emo_Girl_Eye_02_Angry01",
+    "Emo_Girl_Eye_02_Angry02",
+    "Emo_Girl_Eye_02_Default",
+    "Emo_Girl_Eye_02_Doubt01",
+    "Emo_Girl_Eye_02_Doubt02",
+    "Emo_Girl_Eye_02_Gentle01",
+    "Emo_Girl_Eye_02_Gentle02",
+    "Emo_Girl_Eye_02_Surprise01",
+    "Emo_Girl_Eye_02_Surprise02",
+    "Emo_Girl_Eye_02_Sweat01",
+    "Emo_Girl_Eye_02_Sweat02",
+    "Emo_Girl_Eye_02_Blink"
+  ],
+  "mouth_clips": [
+    "Emo_Girl_Mouth_00_A",
+    "Emo_Girl_Mouth_00_Angry01",
+    "Emo_Girl_Mouth_00_Angry02",
+    "Emo_Girl_Mouth_00_Angry03",
+    "Emo_Girl_Mouth_00_Angry04",
+    "Emo_Girl_Mouth_00_Default",
+    "Emo_Girl_Mouth_00_Delta01",
+    "Emo_Girl_Mouth_00_Delta02",
+    "Emo_Girl_Mouth_00_Delta03",
+    "Emo_Girl_Mouth_00_Down",
+    "Emo_Girl_Mouth_00_E",
+    "Emo_Girl_Mouth_00_I",
+    "Emo_Girl_Mouth_00_Max",
+    "Emo_Girl_Mouth_00_Minimum",
+    "Emo_Girl_Mouth_00_N",
+    "Emo_Girl_Mouth_00_Narrow",
+    "Emo_Girl_Mouth_00_O",
+    "Emo_Girl_Mouth_00_Pain01",
+    "Emo_Girl_Mouth_00_Pain02",
+    "Emo_Girl_Mouth_00_Pain03",
+    "Emo_Girl_Mouth_00_Pain04",
+    "Emo_Girl_Mouth_00_Pout",
+    "Emo_Girl_Mouth_00_Proud01",
+    "Emo_Girl_Mouth_00_Proud02",
+    "Emo_Girl_Mouth_00_Smile01",
+    "Emo_Girl_Mouth_00_Smile02",
+    "Emo_Girl_Mouth_00_Smile03",
+    "Emo_Girl_Mouth_00_Smile04",
+    "Emo_Girl_Mouth_00_Twisted01",
+    "Emo_Girl_Mouth_00_Twisted02",
+    "Emo_Girl_Mouth_00_U",
+    "Emo_Girl_Mouth_00_Up",
+    "Emo_Girl_Mouth_00_Wide",
+    "Emo_Girl_Mouth_00_Worry01",
+    "Emo_Girl_Mouth_00_Worry02",
+    "Emo_Girl_Mouth_00_Worry03",
+    "Emo_Girl_Mouth_00_Worry04",
+    "Emo_Girl_Mouth_00_Phoneme_cn_a",
+    "Emo_Girl_Mouth_00_Phoneme_cn_ai",
+    "Emo_Girl_Mouth_00_Phoneme_cn_an",
+    "Emo_Girl_Mouth_00_Phoneme_cn_ao",
+    "Emo_Girl_Mouth_00_Phoneme_cn_b",
+    "Emo_Girl_Mouth_00_Phoneme_cn_d",
+    "Emo_Girl_Mouth_00_Phoneme_cn_e",
+    "Emo_Girl_Mouth_00_Phoneme_cn_ei",
+    "Emo_Girl_Mouth_00_Phoneme_cn_en",
+    "Emo_Girl_Mouth_00_Phoneme_cn_f",
+    "Emo_Girl_Mouth_00_Phoneme_cn_g",
+    "Emo_Girl_Mouth_00_Phoneme_cn_i",
+    "Emo_Girl_Mouth_00_Phoneme_cn_j",
+    "Emo_Girl_Mouth_00_Phoneme_cn_l",
+    "Emo_Girl_Mouth_00_Phoneme_cn_n",
+    "Emo_Girl_Mouth_00_Phoneme_cn_o",
+    "Emo_Girl_Mouth_00_Phoneme_cn_ou",
+    "Emo_Girl_Mouth_00_Phoneme_cn_q",
+    "Emo_Girl_Mouth_00_Phoneme_cn_r",
+    "Emo_Girl_Mouth_00_Phoneme_cn_stop",
+    "Emo_Girl_Mouth_00_Phoneme_cn_u",
+    "Emo_Girl_Mouth_00_Phoneme_cn_w",
+    "Emo_Girl_Mouth_00_Phoneme_cn_y",
+    "Emo_Girl_Mouth_00_Phoneme_cn_z",
+    "Emo_Girl_Mouth_00_Phoneme_cn_zh"
+  ]
+}

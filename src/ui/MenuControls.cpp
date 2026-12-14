@@ -87,12 +87,14 @@ void Menu::Controls(ApplicationService& host, const ApplicationSnapshot& snapsho
             },
             language_);
         ImGui::EndDisabled();
-        if (PureNpc(selected.package))
+        if (selected.package.source == SourceKind::Official &&
+            selected.package.construction == ConstructionKind::MapNpc)
             Text(T(UiText::NpcPlacementHint));
         if (selected.controls)
             Text(selected.controls->live.error);
     }
-    if (ImGui::CollapsingHeader(L(UiText::GazeHeading), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (selected.capabilities.supports_gaze &&
+        ImGui::CollapsingHeader(L(UiText::GazeHeading), ImGuiTreeNodeFlags_DefaultOpen)) {
         bool changed = false;
         const UiText modes[] = {UiText::Automatic, UiText::Disabled, UiText::LookEntity, UiText::LookPoint};
         if (BeginChoices(L(UiText::LookMode), T(modes[look_mode_]))) {
@@ -153,7 +155,8 @@ void Menu::Controls(ApplicationService& host, const ApplicationSnapshot& snapsho
         if (selected.controls)
             Text(GazeStatusText(*selected.controls, language_));
     }
-    if (ImGui::CollapsingHeader(L(UiText::FollowHeading), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (selected.capabilities.supports_follow &&
+        ImGui::CollapsingHeader(L(UiText::FollowHeading), ImGuiTreeNodeFlags_DefaultOpen)) {
         const auto* rows = snapshot.catalog && snapshot.catalog->rows ? snapshot.catalog->rows.get() : nullptr;
         bool follow_changed = false;
 

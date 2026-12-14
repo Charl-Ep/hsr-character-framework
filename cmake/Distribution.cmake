@@ -14,12 +14,15 @@ configure_file(cmake/package.json.in "${CMAKE_CURRENT_BINARY_DIR}/package.json.i
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/distribution/$<CONFIG>/package.json"
     INPUT "${CMAKE_CURRENT_BINARY_DIR}/package.json.in")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/distribution/$<CONFIG>/package.json" DESTINATION .)
+configure_file(cmake/hksr-mod.json.in "${CMAKE_CURRENT_BINARY_DIR}/hksr-mod.json" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/hksr-mod.json" DESTINATION .)
 if(NOT HKSR_DEVELOPMENT)
     include(CPack)
     if(BUILD_TESTING)
         add_test(NAME framework.package COMMAND "${CMAKE_COMMAND}"
             "-DBUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
             "-DCPACK=${CMAKE_CPACK_COMMAND}" "-DARCHIVE_NAME=CharacterFramework-${PROJECT_VERSION}-win64.zip"
+            "-DAPI_DLL=$<TARGET_FILE_DIR:CharacterFramework>/Hksr.Api.dll"
             "-DLOADER=$<TARGET_FILE:CharacterExtensionTests>"
             "-DSCRIPT_READER=$<TARGET_FILE:CharacterRuntimeTests>"
             "-DACTION_PACKAGE_READER=$<TARGET_FILE:CharacterNpcActionPackageTests>"

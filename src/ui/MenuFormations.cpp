@@ -359,6 +359,7 @@ void Menu::Formations(ApplicationService& host, const ApplicationSnapshot& snaps
 
         ImGui::Spacing();
         if (ImGui::BeginListBox("##formation-slots", {180.f, 130.f})) {
+            const float row_width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
             for (int i = 0; i < static_cast<int>(editing->slots.size()); ++i) {
                 const auto& s = editing->slots[static_cast<std::size_t>(i)];
                 char row_buf[128];
@@ -370,8 +371,13 @@ void Menu::Formations(ApplicationService& host, const ApplicationSnapshot& snaps
                     std::snprintf(row_buf, sizeof(row_buf), "#%d (%.1f, %.1f)###slot-%d", i + 1, s.lateral_x,
                                   s.longitudinal_z, i);
                 }
-                if (ImGui::Selectable(row_buf, i == formation_slot_selected_))
+                if (ImGui::Selectable(row_buf, i == formation_slot_selected_, 0, {row_width, 0}))
                     formation_slot_selected_ = i;
+                if (ImGui::IsItemHovered() && occ != live_occupants.end()) {
+                    BeginHelp();
+                    Text(occ->second);
+                    EndHelp();
+                }
             }
             ImGui::EndListBox();
         }

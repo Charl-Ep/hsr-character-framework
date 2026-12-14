@@ -6,10 +6,11 @@
 #include "TaskInputDraft.hpp"
 #include <hksr/framework/assets/ExternalPackageHistory.hpp>
 #include <hksr/framework/catalog/PlayerSourceGroups.hpp>
+#include <hksr/framework/catalog/SourceList.hpp>
 #include "ActionMenuState.hpp"
 
 namespace hksr::framework::ui {
-enum class MenuPage { Actions, Outfit, Controls, Diagnostics };
+enum class MenuPage { Actions, PackageSettings, Controls, Diagnostics };
 class Menu {
   public:
     explicit Menu(MenuPage page = MenuPage::Actions, Language language = Language::English)
@@ -87,6 +88,7 @@ class Menu {
     void StartPackageRead(const std::string& path);
     void Actions(ApplicationService &host, const ApplicationSnapshot &snapshot,
                  const SceneCharacterStatus &selected);
+    void PackageSettings(ApplicationService& host, const SceneCharacterStatus& selected);
     void Expressions(ApplicationService &host, const SceneCharacterStatus &selected);
     void TaskInputs(ApplicationService &host, const ApplicationSnapshot &snapshot);
     void VariantInputs(const ApplicationSnapshot& snapshot);
@@ -133,6 +135,8 @@ class Menu {
     std::shared_ptr<const api::CharacterSkinCatalog> listed_skins_;
     std::string listed_filter_;
     int listed_kind_ = -1;
+    MonsterRankFilter monster_rank_filter_ = MonsterRankFilter::All;
+    MonsterRankFilter listed_monster_rank_ = MonsterRankFilter::All;
     std::vector<std::size_t> listed_indices_;
     std::uint64_t source_role_ = 0;
     std::uint64_t source_options_request_ = 0;

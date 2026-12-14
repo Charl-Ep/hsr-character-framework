@@ -37,7 +37,14 @@ void Menu::StartPackageRead(const std::string& raw_path) {
     package_job_ = job;
     std::thread([job, path, log = asset_read_log_] {
         try {
-            auto loaded = ReadLocatedPackage(std::filesystem::u8path(path), {}, log);
+            auto target = std::filesystem::u8path(path);
+            std::error_code ec;
+            if (std::filesystem::is_directory(target, ec) && !ec) {
+                const auto direct = target / "character.json";
+                if (std::filesystem::is_regular_file(direct, ec) && !ec)
+                    target = direct;
+            }
+            auto loaded = ReadLocatedPackage(target, {}, log);
             std::lock_guard<std::mutex> lock(job->mutex);
             job->package = std::move(loaded.package);
             job->payload = std::move(loaded.inputs.model);
@@ -48,6 +55,11 @@ void Menu::StartPackageRead(const std::string& raw_path) {
             job->package_locator = std::move(loaded.locator);
             job->done = true;
         } catch (const std::exception& e) {
+            if (log)
+                try {
+                    log("package read failed (" + path + "): " + e.what());
+                } catch (...) {
+                }
             std::lock_guard<std::mutex> lock(job->mutex);
             job->error = e.what();
             job->done = true;
@@ -72,22 +84,28 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
     ImGui::SameLine();
     ImGui::RadioButton(L(UiText::OfficialPlayer), &source_kind_, 1);
     ImGui::SameLine();
-    ImGui::RadioButton(L(UiText::ExternalAdvanced), &source_kind_, 2);
+    ImGui::RadioButton(L(UiText::OfficialMonster), &source_kind_, 2);
+    ImGui::SameLine();
+    ImGui::RadioButton(L(UiText::ExternalAdvanced), &source_kind_, 3);
     const CatalogSnapshot* catalog = snapshot.catalog.get();
     const auto* request = catalog ? catalog->Source(source_request_) : nullptr;
     const auto* selected_npc = request ? std::get_if<BrowseNpc>(&request->input) : nullptr;
     const auto* selected_player = request ? std::get_if<BrowsePlayer>(&request->input) : nullptr;
     const auto* selected_skin = request ? std::get_if<BrowseSkin>(&request->input) : nullptr;
+    const auto* selected_monster = request ? std::get_if<BrowseMonster>(&request->input) : nullptr;
     const bool selection_present =
-        (!selected_player && !selected_skin) ||
+        (!selected_player && !selected_skin && !selected_monster) ||
         (catalog && catalog->rows &&
          ((selected_player && std::any_of(catalog->rows->players.rows.begin(), catalog->rows->players.rows.end(),
                                           [&](const auto& row) { return selected_player->key.Matches(row); })) ||
           (selected_skin && catalog->skins &&
            std::any_of(catalog->skins->rows.begin(), catalog->skins->rows.end(),
-                       [&](const auto& row) { return row.skin_id == selected_skin->skin_id; }))));
+                       [&](const auto& row) { return row.skin_id == selected_skin->skin_id; })) ||
+          (selected_monster && std::any_of(catalog->rows->monsters.rows.begin(), catalog->rows->monsters.rows.end(),
+                                           [&](const auto& row) { return row.id == selected_monster->id; }))));
     const bool fits = request && (source_kind_ == 0   ? bool(selected_npc)
                                   : source_kind_ == 1 ? bool(selected_player || selected_skin)
+                                  : source_kind_ == 2 ? bool(selected_monster)
                                                       : std::holds_alternative<CharacterPackage>(request->input));
     const auto groups = catalog && catalog->rows ? GroupPlayerSources(*catalog->rows, catalog->skins.get())
                                                  : std::vector<PlayerSourceGroup>{};
@@ -140,7 +158,7 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
         }
     }
     ImGui::BeginChild("source-content", {0, source_kind_ == 1 ? -310.0f : -190.0f}, ImGuiChildFlags_Borders);
-    if (source_kind_ == 2) {
+    if (source_kind_ == 3) {
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##package-path", T(UiText::PackagePath), package_file_, sizeof(package_file_));
         ImGui::BeginDisabled(bool(package_job_));
@@ -207,13 +225,31 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
         ImGui::InputTextWithHint("##source-search", T(UiText::SearchSources), source_filter_, sizeof(source_filter_));
         if (ImGui::SmallButton(L(UiText::RefreshList)))
             Post(host, RequestCatalog{true});
+        if (source_kind_ == 2) {
+            auto rank_chip = [&](UiText text, MonsterRankFilter value) {
+                ImGui::SameLine();
+                const bool active = monster_rank_filter_ == value;
+                if (active)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                if (ImGui::SmallButton(L(text)))
+                    monster_rank_filter_ = value;
+                if (active)
+                    ImGui::PopStyleColor();
+            };
+            rank_chip(UiText::MonsterRankAll, MonsterRankFilter::All);
+            rank_chip(UiText::MonsterRankBoss, MonsterRankFilter::Boss);
+            rank_chip(UiText::MonsterRankElite, MonsterRankFilter::Elite);
+            rank_chip(UiText::MonsterRankRegular, MonsterRankFilter::Regular);
+        }
         const auto& rows = *catalog->rows;
         if (listed_rows_ != catalog->rows || listed_skins_ != catalog->skins || listed_kind_ != source_kind_ ||
-            listed_filter_ != source_filter_) {
+            listed_filter_ != source_filter_ ||
+            (source_kind_ == 2 && listed_monster_rank_ != monster_rank_filter_)) {
             listed_rows_ = catalog->rows;
             listed_skins_ = catalog->skins;
             listed_kind_ = source_kind_;
             listed_filter_ = source_filter_;
+            listed_monster_rank_ = monster_rank_filter_;
             listed_indices_.clear();
             if (source_kind_ == 0) {
                 for (auto i : SourceIndices(rows.npcs.rows, ""))
@@ -221,6 +257,14 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
                                           rows.npcs.rows[i].model_config,
                                       source_filter_))
                         listed_indices_.push_back(i);
+            } else if (source_kind_ == 2) {
+                for (auto i : CanonicalMonsterIndices(rows.monsters.rows, "", monster_rank_filter_)) {
+                    const auto& m = rows.monsters.rows[i];
+                    if (SourceMatches(SearchNames(m) + " " + OfficialNameText(m.camp_name) + " " +
+                                          MonsterRankText(m.rank, language_) + " " + SourceLabel(m),
+                                      source_filter_))
+                        listed_indices_.push_back(i);
+                }
             } else
                 for (std::size_t i = 0; i < groups.size(); ++i) {
                     std::string names;
@@ -253,6 +297,20 @@ void Menu::Source(ApplicationService& host, const ApplicationSnapshot& snapshot)
                             BeginHelp();
                             Text(p.character_config);
                             Text(p.model_config);
+                            EndHelp();
+                        }
+                    } else if (source_kind_ == 2) {
+                        const auto& m = rows.monsters.rows[i];
+                        const auto label = std::string("[") + MonsterRankText(m.rank, language_) + "] " +
+                                           FriendlyName(m, language_) + "###monster-source";
+                        if (ImGui::Selectable(label.c_str(), selected_monster && selected_monster->id == m.id))
+                            BeginSourceRequest(host, PrepareSource{BrowseMonster{m.id}});
+                        if (ImGui::IsItemHovered()) {
+                            BeginHelp();
+                            Text(FriendlyName(m, language_));
+                            if (const auto camp = OfficialNameText(m.camp_name); !camp.empty())
+                                Text(camp);
+                            Text(m.character_config);
                             EndHelp();
                         }
                     } else {

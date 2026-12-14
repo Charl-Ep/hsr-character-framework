@@ -28,6 +28,11 @@ AppearanceServices RuntimeServices::Appearance() const {
                 look_support_ = api::LookSupport::Bind(*metadata_);
             return look_support_();
         };
+        services.art_assembly = [this] {
+            if (!art_assembly_)
+                art_assembly_ = api::ArtAssemblySession::Bind(*metadata_);
+            return art_assembly_();
+        };
     }
     return services;
 }

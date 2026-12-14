@@ -196,7 +196,7 @@ void SceneCharacters::ServiceAutoGaze(Entry& entry, const api::WorldFrame& frame
         return;
     // Official NPCs manage their own proximity triggers; automatic proximity candidate
     // registration here applies to external exploration carriers only.
-    if (!entry.plan.package.UsesExplorationCarrier())
+    if (!entry.status.capabilities.framework_auto_gaze)
         return;
     const auto* handoff = epoch.session ? epoch.session->Handoff() : nullptr;
     const bool exploration_domain = handoff && handoff->Status().ready_domain == ActionDomain::Exploration;

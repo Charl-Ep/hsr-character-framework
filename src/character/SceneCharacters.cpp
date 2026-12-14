@@ -9,18 +9,23 @@
 #include <algorithm>
 
 namespace hksr::framework {
-void SceneCharacters::SetModelPartVisible(std::uint64_t id, std::uint64_t creation, std::string_view renderer,
-                                         bool visible, const api::WorldFrame& frame) {
+void SceneCharacters::SetPackageSetting(std::uint64_t id, std::uint64_t creation, std::string_view setting_id,
+                                        const PackageSettingValue& value, const api::WorldFrame& frame) {
     auto& entry = Edit(id);
     if (!Active(id, frame) || entry.active->creation != creation)
-        throw std::runtime_error("model part belongs to another character creation");
-    auto hidden = entry.restore.hidden_model_parts;
-    if (visible)
-        hidden.erase(std::string(renderer));
-    else
-        hidden.emplace(renderer);
-    entry.active->session->SetModelPartVisible(renderer, visible);
-    entry.restore.hidden_model_parts = std::move(hidden);
+        throw std::runtime_error("package setting belongs to another character creation");
+    entry.active->session->SetPackageSetting(setting_id, value);
+    if (const auto* settings = entry.active->session->Character().PackageSettings()) {
+        for (const auto& s : *settings) {
+            if (s.id == setting_id) {
+                if (SamePackageSettingValue(s.value, s.default_value))
+                    entry.restore.package_settings.erase(s.id);
+                else
+                    entry.restore.package_settings[s.id] = s.value;
+                break;
+            }
+        }
+    }
 }
 void SceneCharacters::SelectExpression(std::uint64_t id, ExpressionSelection selection) {
     auto &entry = Edit(id);
@@ -107,6 +112,20 @@ void SceneCharacters::InvalidateNpcMotionSources() {
     }
 }
 namespace {
+ActorCapabilities ComputeCapabilities(const CharacterPlan& plan) {
+    ActorCapabilities caps;
+    const bool battle_only =
+        plan.package.construction == ConstructionKind::BattleActor ||
+        (plan.direct_visual && !plan.package.direct_visual);
+    caps.has_exploration = !battle_only;
+    caps.has_battle = bool(plan.alternate);
+    caps.default_domain = battle_only ? ActionDomain::Battle : ActionDomain::Exploration;
+    caps.supports_follow = caps.has_exploration;
+    caps.supports_gaze = caps.has_exploration;
+    caps.framework_auto_gaze = plan.package.UsesExplorationCarrier();
+    caps.uses_independent_clips = plan.package.UsesIndependentClips();
+    return caps;
+}
 void CanonicalNpcSelection(ActionRequest &request) {
     if (auto *npc = std::get_if<NpcMotion>(&request)) {
         npc->definition.reset();
@@ -270,6 +289,17 @@ std::shared_ptr<HitInbox> SceneCharacters::HitTarget(api::EntityOrigin origin) c
 SceneCharacters::SceneCharacters(CharacterSessionServices services) : services_(std::move(services)) {
     create_ = [this](CharacterSession& session, const api::WorldFrame& frame, const SceneCreation& placement) {
         const auto& package = session.Plan().package;
+        if (package.construction == ConstructionKind::BattleActor) {
+            if (!session.Plan().alternate)
+                throw std::invalid_argument("battle actor model source absent");
+            session.Create(api::BattleActorCreateInput{
+                frame.world, frame.manager.value, api::BattleActorKind::Monster, package.monster_id,
+                "hksr.character." + std::to_string(placement.id),
+                session.Plan().alternate->model.model_path,
+                session.Plan().alternate->model.character_config,
+                false, placement.placement.position, placement.placement.rotation});
+            return;
+        }
         if (package.construction == ConstructionKind::StoryActor) {
             if (!package.appearance)
                 throw std::invalid_argument("independent actor model source absent");
@@ -331,6 +361,7 @@ std::uint64_t SceneCharacters::Add(std::string scene, CharacterPlan plan, std::o
     entry.placement = placement;
     entry.status.id = ++next_;
     entry.status.scene = std::move(scene);
+    entry.status.capabilities = ComputeCapabilities(entry.plan);
     entries_.emplace(next_, std::move(entry));
     return next_;
 }
@@ -354,9 +385,10 @@ void SceneCharacters::ReturnToDefaultState(std::uint64_t id) {
             entry.active->follow->braking_for_action = false;
             entry.active->follow->brake_elapsed = 0.f;
         }
+        const auto default_domain = entry.status.capabilities.default_domain;
         const auto* handoff = entry.active->session->Handoff();
-        const bool non_exploration = handoff && handoff->Status().ready_domain != ActionDomain::Exploration;
-        if (had_action || had_task || non_exploration) {
+        const bool wrong_domain = handoff && handoff->Status().ready_domain != default_domain;
+        if (had_action || had_task || wrong_domain) {
             entry.active->session->SupersedeQueuedAction();
             entry.return_to_default_pending = true;
             SubmitAction(entry);
@@ -515,14 +547,16 @@ void SceneCharacters::SubmitAction(Entry& entry, const api::WorldFrame* frame) {
     if (entry.return_to_default_pending) {
         const auto intent = entry.action_intent;
         const auto creation = entry.status.creations;
+        const auto default_domain = entry.status.capabilities.default_domain;
         try {
-            if (!PrepareDomain(entry, ActionDomain::Exploration))
+            if (!PrepareDomain(entry, default_domain))
                 return;
             if (entry.action_intent != intent || entry.status.creations != creation || !entry.active || closing_ ||
                 !entry.status.enabled || entry.active->revision != entry.revision)
                 return;
-            entry.active->session_action =
-                entry.active->session->Queue(ActionDomain::Exploration, DefaultIdleAction(entry));
+            entry.active->session_action = entry.active->session->Queue(
+                default_domain,
+                default_domain == ActionDomain::Battle ? ActionRequest{BattleIdle{}} : DefaultIdleAction(entry));
             entry.active->action_intent = entry.action_intent;
             entry.return_to_default_pending = false;
         } catch (const std::exception& error) {
@@ -648,6 +682,7 @@ void SceneCharacters::ReplacePlan(std::uint64_t id, CharacterPlan plan, Characte
     entry.restore = std::move(restore);
     entry.intent_owner = entry.restore.task_selection ? Entry::IntentOwner::Task : Entry::IntentOwner::Action;
     entry.placement_intent = entry.plan.visual_program ? std::make_shared<ActorMovementController>() : nullptr;
+    entry.status.capabilities = ComputeCapabilities(entry.plan);
     entry.status.error.clear();
 }
 SceneCharacters::Entry& SceneCharacters::Edit(std::uint64_t id) {
@@ -838,15 +873,19 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
                      entry.active->action_intent != entry.action_intent);
                 const bool ready = handoff && handoff->Status().phase == HandoffPhase::Ready && !pending_action;
                 ServiceInteraction(entry, frame, ready && here && frame.world == entry.active->world, interaction_player);
-                ServiceAutoGaze(entry, frame, ready && here && frame.world == entry.active->world, interaction_player);
-                ServiceFollow(entry, frame, ready && here && frame.world == entry.active->world, interaction_player,
-                              formation_plan, follower_positions);
+                if (entry.status.capabilities.framework_auto_gaze)
+                    ServiceAutoGaze(entry, frame, ready && here && frame.world == entry.active->world, interaction_player);
+                if (entry.status.capabilities.supports_follow)
+                    ServiceFollow(entry, frame, ready && here && frame.world == entry.active->world, interaction_player,
+                                  formation_plan, follower_positions);
                 api::GameEntity* target = nullptr;
-                if (entry.look.mode == LookMode::Player && player_)
-                    target = player_(frame);
-                else if (entry.look.mode == LookMode::Instance && entries_.count(entry.look.target)) {
-                    if (const auto* other = Active(entry.look.target, frame))
-                        target = other->Character().Creation().factory.entity;
+                if (entry.status.capabilities.supports_gaze) {
+                    if (entry.look.mode == LookMode::Player && player_)
+                        target = player_(frame);
+                    else if (entry.look.mode == LookMode::Instance && entries_.count(entry.look.target)) {
+                        if (const auto* other = Active(entry.look.target, frame))
+                            target = other->Character().Creation().factory.entity;
+                    }
                 }
                 const bool placing = entry.active->controls->Status().placement_pending;
                 entry.active->controls->Service(frame, appearance, target, ready);
@@ -938,9 +977,14 @@ void SceneCharacters::Service(const api::WorldFrame& frame, const std::optional<
                                 entry.plan.package.construction == ConstructionKind::StoryActor)
                                 entry.active->controls->Place(entry.placement.position, entry.placement.rotation, false,
                                                               entry.placement.snap_to_ground);
-                            auto receipt = entry.active->controls->Look(entry.look);
-                            if (entry.look_submission)
-                                entry.look_submission->Bind(entry.status.creations, std::move(receipt));
+                            if (entry.status.capabilities.supports_gaze) {
+                                auto receipt = entry.active->controls->Look(entry.look);
+                                if (entry.look_submission)
+                                    entry.look_submission->Bind(entry.status.creations, std::move(receipt));
+                            } else if (entry.look_submission) {
+                                entry.look_submission->Complete(api::ControlPhase::Cancelled,
+                                                                "gaze is unavailable for this actor");
+                            }
                         } catch (const std::exception& e) {
                             entry.status.error = std::string("optional controls: ") + e.what();
                             if (entry.look_submission)
@@ -1086,6 +1130,7 @@ SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
     if (entry.failed_revision == entry.revision)
         out.creation_error = entry.creation_error;
     out.package = entry.plan.package;
+    out.capabilities = ComputeCapabilities(entry.plan);
     out.placement = entry.placement;
     out.look = entry.look;
     if (entry.active && entry.active->follow) {
@@ -1155,9 +1200,10 @@ SceneCharacterStatus SceneCharacters::Status(std::uint64_t id) const {
                 out.creation_ready = out.creation_ready && visual->Active() && visual->Active()->Slot().adopted &&
                                      visual->Active()->Slot().supply.returned;
         }
-        if (out.creation_ready)
-            if (const auto* parts = character.ModelParts())
-                out.model_parts = *parts;
+        if (out.creation_ready) {
+            if (const auto* settings = character.PackageSettings())
+                out.package_settings = *settings;
+        }
         if (const auto* outfit = entry.active->session->Character().Outfit())
             out.outfit = *outfit;
         for (const auto& error : entry.active->session->Character().Status().errors) {

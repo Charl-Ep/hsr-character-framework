@@ -13,6 +13,7 @@ struct AppearanceServices {
     const api::ComponentConfig& components;
     api::LocalAssetBundle::Factory local_bundles = {};
     api::LookSupport::Factory look_support = {};
+    api::ArtAssemblySession::Factory art_assembly = {};
 };
 struct NpcAppearanceStatus {
     api::ObjectResult component;

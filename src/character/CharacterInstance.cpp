@@ -32,6 +32,7 @@ CharacterInstance::CharacterInstance(api::GameWorld *world, const CharacterPacka
             carrier.controller.bundle_file.empty() && !methods.exploration_controller_template.empty()) {
             carrier.controller.bundle_file = methods.exploration_controller_template;
         }
+        default_shoes_type_ = package.shoes_type;
         exploration_carrier_ = std::move(carrier);
     }
     if (package.source == SourceKind::External && (!package.appearance || !payload))
@@ -46,7 +47,8 @@ CharacterInstance::CharacterInstance(api::GameWorld *world, const CharacterPacka
              !expression->native.custom_full_poses.empty());
         if (!expression_error.empty())
             status_.errors.push_back("expression profile: " + expression_error);
-        else if (!native_official && (!package.appearance || package.construction == ConstructionKind::StoryActor))
+        else if (!native_official && (!package.appearance || package.construction == ConstructionKind::StoryActor ||
+                                      package.construction == ConstructionKind::BattleActor))
             status_.errors.push_back("expression profile needs this instance's private appearance");
         else if (!expression)
             status_.errors.push_back("preloaded expression profile input unavailable");
@@ -136,6 +138,11 @@ void CharacterInstance::Create(const api::StoryCreateInput& input) {
         throw std::invalid_argument("character creation world differs from its owner");
     npc_->Create(input);
 }
+void CharacterInstance::Create(const api::BattleActorCreateInput& input) {
+    if (input.world != world_)
+        throw std::invalid_argument("character creation world differs from its owner");
+    npc_->Create(input);
+}
 void CharacterInstance::Create(api::VisualActorCreateInput input, AppearanceServices services,
                                const std::string& prefab) {
     if (input.world != world_)
@@ -157,7 +164,7 @@ void CharacterInstance::Create(api::VisualActorCreateInput input, AppearanceServ
     direct_appearance_ = std::make_unique<AppearanceModel>(appearance_providers_, expression_.get());
     auto& model = *direct_appearance_;
     model.Prepare(services.assets, services.scene, services.visuals, services.config, appearance, root, payload,
-                  services.local_bundles);
+                  services.local_bundles, services.art_assembly);
     const auto& status = model.Status();
     if (!status.prepared) {
         for (const auto* errors : {&status.errors, &model.Visual().preparation.errors, &status.discovery.result.errors,
@@ -170,7 +177,13 @@ void CharacterInstance::Create(api::VisualActorCreateInput input, AppearanceServ
     input.staging_root = model.Visual().staging;
     input.before_model_attach = [&model](auto* component) { model.BeginDirect(component); };
     input.world_capsule = appearance.body_collider;
-    input.exploration_carrier = exploration_carrier_;
+    auto carrier = exploration_carrier_;
+    if (carrier) {
+        if (const auto setting_shoes = model.ActiveShoesType(); setting_shoes && !setting_shoes->empty())
+            carrier->shoes_type = *setting_shoes;
+        applied_shoes_type_ = carrier->shoes_type;
+    }
+    input.exploration_carrier = std::move(carrier);
     input.report_optional_error = [this](const auto& error) { status_.errors.push_back(error); };
     npc_->Create(input);
     model.FinishDirect(npc_->Status().create_returned);
@@ -181,18 +194,25 @@ void CharacterInstance::ResetSecondaryMotionAfterPlacement() const {
     if (direct_appearance_)
         direct_appearance_->ResetSecondaryMotionAfterPlacement();
 }
-const std::vector<ModelPartVisibility>* CharacterInstance::ModelParts() const {
-    return direct_appearance_ ? &direct_appearance_->Parts() : nullptr;
+const std::vector<PackageSettingState>* CharacterInstance::PackageSettings() const {
+    return direct_appearance_ ? &direct_appearance_->PackageSettings() : nullptr;
 }
 const SegmentContactStatus* CharacterInstance::ContactStatus() const {
     if (direct_appearance_ && direct_appearance_->Status().segment_contact)
         return &*direct_appearance_->Status().segment_contact;
     return nullptr;
 }
-void CharacterInstance::SetModelPartVisible(std::string_view renderer, bool visible) {
+void CharacterInstance::SetPackageSetting(std::string_view id, const PackageSettingValue& value) {
     if (!direct_appearance_)
-        throw std::runtime_error("character has no private Art parts");
-    direct_appearance_->SetPartVisible(renderer, visible);
+        throw std::runtime_error("character has no private Art package settings");
+    direct_appearance_->SetPackageSetting(id, value);
+    if (exploration_carrier_) {
+        const std::string desired = direct_appearance_->ActiveShoesType().value_or(default_shoes_type_);
+        if (!desired.empty() && desired != applied_shoes_type_) {
+            if (npc_->SetShoesType(desired))
+                applied_shoes_type_ = desired;
+        }
+    }
 }
 void CharacterInstance::Remove() {
     npc_->Remove();
@@ -366,11 +386,14 @@ void CharacterInstance::Service(const api::WorldFrame &frame, AppearanceServices
         if (gone || npc.removal_requested) {
             native_expression_model_ = nullptr;
             native_expression_art_ = nullptr;
-            if (gone && !expression_owner_ended_) {
+            if (!expression_owner_ended_) {
                 expression_owner_ended_ = true;
                 expression_->OwnerEnded();
             }
-            expression_closed = expression_->Close(); // never gates private Art retirement above
+            if (gone || !npc.create_started)
+                expression_closed = expression_->Close(); // never gates private Art retirement above
+            else
+                expression_closed = false;
         } else if (own_frame) {
             const auto *active = direct_appearance_ ? direct_appearance_.get() :
                                  appearance_ ? appearance_->Active() : nullptr;

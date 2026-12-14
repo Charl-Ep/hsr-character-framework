@@ -27,6 +27,8 @@ struct NpcActionPhase {
     std::string indexed_name, start_path, loop_path;
     std::vector<NpcActionCue> cues;
     bool look_at = false;
+    std::string start_bundle, start_address;
+    std::string loop_bundle, loop_address;
 };
 struct NpcActionDefinition : NpcActionPhase {
     std::string display_name, character_package;

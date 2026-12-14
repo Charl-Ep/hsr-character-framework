@@ -1,6 +1,7 @@
 #pragma once
 #include "TaskInputDraft.hpp"
 #include <hksr/framework/character/LocomotionActionFilter.hpp>
+#include <hksr/framework/character/SceneCharacterState.hpp>
 
 namespace hksr::framework::ui {
 enum class ActionView { Exploration, Battle, Preview };
@@ -74,28 +75,27 @@ inline std::string ActionRowIdentity(const CharacterTaskEntry& entry) {
     return identity;
 }
 
-inline bool ActionVisible(const CharacterTaskEntry& entry, bool npc, ActionView view, bool development,
-                          bool show_unavailable) {
+inline bool ActionVisible(const CharacterTaskEntry& entry, const ActorCapabilities& capabilities, ActionView view,
+                          bool development, bool show_unavailable) {
     if (view == ActionView::Preview && !development)
         return false;
-    if (npc) {
-        if (entry.kind != CharacterTaskKind::Npc)
+    if (view == ActionView::Exploration && !capabilities.has_exploration)
+        return false;
+    if (view == ActionView::Battle && !capabilities.has_battle)
+        return false;
+    const bool authored = entry.kind == CharacterTaskKind::Sequence || entry.kind == CharacterTaskKind::Setting;
+    // An explicit unlisted authoring flag excludes internal/test scripts,
+    // not the public skill/reaction directory. Program alone is no such flag.
+    if (!development && authored && entry.diagnostic)
+        return false;
+    const bool preview = entry.diagnostic || entry.kind == CharacterTaskKind::Program;
+    if (view == ActionView::Preview) {
+        if (!preview)
             return false;
-    } else {
-        const bool authored = entry.kind == CharacterTaskKind::Sequence || entry.kind == CharacterTaskKind::Setting;
-        // An explicit unlisted authoring flag excludes internal/test scripts,
-        // not the public skill/reaction directory. Program alone is no such flag.
-        if (!development && authored && entry.diagnostic)
-            return false;
-        const bool preview = entry.diagnostic || entry.kind == CharacterTaskKind::Program;
-        if (view == ActionView::Preview) {
-            if (!preview)
-                return false;
-        } else if (preview || entry.domain != (view == ActionView::Exploration ? ActionDomain::Exploration
-                                                                               : ActionDomain::Battle))
-            return false;
-    }
-    if ((npc || view == ActionView::Exploration) && view != ActionView::Preview && IsExplorationLocomotionEntry(entry))
+    } else if (preview || entry.domain != (view == ActionView::Exploration ? ActionDomain::Exploration
+                                                                           : ActionDomain::Battle))
+        return false;
+    if (view == ActionView::Exploration && IsExplorationLocomotionEntry(entry))
         return false;
     if (ActionCanRequest(entry) || (development && show_unavailable))
         return true;

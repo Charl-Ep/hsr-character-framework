@@ -1,23 +1,23 @@
 # Character Framework
 
-Windows x64 character-management mod using the HksrApi SDK. It manages official and external character instances, actions, expressions, model parts, placement, automatic follow/formations, gaze and per-map layouts. The runtime uses D3D11.
+Windows x64 character-management mod built on [HksrApi](https://github.com/Charl-Ep/hsr-api) and hosted by [Hksr.ModHost](https://github.com/Charl-Ep/hsr-mod-host). It manages official NPCs, players, skins, combat monsters, and external character packages, including actions, expressions, model parts, placement, automatic follow/formations, gaze, and per-map layouts.
 
 The in-game menu opens with **Alt+H**. [HTTP/SSE](docs/http-api.md) provides external control through the same application service.
 
 ## Behavior and risks
 
-This is an unofficial third-party mod. It loads `Hksr.Api.dll` and `Hksr.CharacterFramework.dll` into the game process, reads and modifies in-process state, and hooks and calls internal game interfaces to create and control additional characters and their presentation. Layouts, settings and logs are stored in the mod directory.
+This is an unofficial third-party mod. It loads into the game process through `Hksr.ModHost.dll` and `Hksr.Api.dll`, reads and modifies in-process state, and hooks internal game interfaces to create and control additional characters and their presentation. Layouts and settings are stored in the mod directory; runtime logs are written to `HksrModHost/logs/`.
 
 > [!CAUTION]
 > The project is provided as is, without guarantees of safety, stability, compatibility or account safety. Review applicable game and platform rules and back up important data before use. **You decide whether to use this mod and assume the resulting risks and consequences. Do not use it if you cannot accept these risks.**
 
 ## Install and use
 
-Download `CharacterFramework-<version>-win64.zip` from [Releases](https://github.com/Charl-Ep/hsr-character-framework/releases/latest) and extract the complete folder to a permanent, writable location.
+1. Install [Hksr.ModHost](https://github.com/Charl-Ep/hsr-mod-host/releases/latest) and place `Hksr.Api.dll` + `api-manifest.json` from [HksrApi](https://github.com/Charl-Ep/hsr-api/releases/latest) inside the `HksrModHost/` folder.
+2. Download `CharacterFramework-<version>-win64.zip` from [Releases](https://github.com/Charl-Ep/hsr-character-framework/releases/latest) and extract the `CharacterFramework/` folder next to `HksrModHost/` (e.g. under `SRMI/Mods/`).
+3. In XXMI Launcher, select Star Rail / SRMI → **Settings → Advanced → Custom Libraries → Inject Libraries** and add only `Hksr.ModHost.dll`. Launch the game, press **F7** to manage mods/updates, and press **Alt+H** in exploration.
 
-In XXMI Launcher, select Star Rail / SRMI and open **Settings → Advanced → Custom Libraries → Inject Libraries**. Enable injection and add the full path to `Hksr.Api.dll`, followed by `Hksr.CharacterFramework.dll`, one per line. Launch the game through XXMI and press **Alt+H** in exploration.
-
-Keep both DLLs and the supplied folders together. Close the game before updating. Full instructions: [简体中文](README.zh-CN.md) / [English](README.en.md).
+Full instructions: [简体中文](README.zh-CN.md) / [English](README.en.md).
 
 ## Development
 

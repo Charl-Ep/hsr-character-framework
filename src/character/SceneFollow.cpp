@@ -109,6 +109,8 @@ void SceneCharacters::SetFollow(std::uint64_t id, FollowIntent intent) {
         throw std::logic_error("scene registry closing");
     ValidateFollowIntent(intent, id);
     auto& entry = Edit(id);
+    if (intent.mode != FollowMode::Disabled && !entry.status.capabilities.supports_follow)
+        throw std::invalid_argument("follow is unavailable for this actor");
     if (intent.mode == FollowMode::Instance) {
         const auto target_it = entries_.find(intent.target);
         if (target_it == entries_.end() || target_it->second.status.deleting)
@@ -129,6 +131,9 @@ void SceneCharacters::SetFollow(std::uint64_t id, FollowIntent intent) {
         rt.status.intent = intent;
         rt.status.effective_policy = intent.EffectivePolicy(global_follow_policy_);
         if (target_changed && intent.mode != FollowMode::Disabled) {
+            rt.target_profile = {};
+            rt.target_profile_entity = nullptr;
+            rt.profile_retry_cooldown = 0.f;
             rt.controller.Reset();
             if (rt.navigation)
                 rt.navigation->Stop();
@@ -136,6 +141,9 @@ void SceneCharacters::SetFollow(std::uint64_t id, FollowIntent intent) {
         if (intent.mode == FollowMode::Disabled) {
             rt.last_player_entity = nullptr;
             rt.last_player_pos.reset();
+            rt.target_profile = {};
+            rt.target_profile_entity = nullptr;
+            rt.profile_retry_cooldown = 0.f;
             rt.controller.Reset();
             if (rt.navigation)
                 rt.navigation->Stop();
@@ -189,6 +197,8 @@ void SceneCharacters::PrepareFollowFormationFrame(const api::WorldFrame& frame, 
     std::vector<FormationMemberInput> player_members;
     for (const auto& [id, entry] : entries_) {
         if (entry.status.deleting || !entry.status.enabled || entry.status.scene != scene->key)
+            continue;
+        if (!entry.status.capabilities.supports_follow)
             continue;
         if (!entry.active || entry.active->world != frame.world || !entry.active->controls)
             continue;
@@ -246,6 +256,7 @@ void SceneCharacters::ServiceFollow(Entry& entry, const api::WorldFrame& frame, 
     rt.status.assigned_slot = 0;
     const float dt = ClampFrameDt(frame);
     rt.off_mesh_snap_cooldown = std::max(0.f, rt.off_mesh_snap_cooldown - dt);
+    rt.profile_retry_cooldown = std::max(0.f, rt.profile_retry_cooldown - dt);
 
     // While braking to transition into a queued Action/Task, EnsureMovementStoppedForAction owns locomotion.
     if (rt.braking_for_action) {
@@ -403,6 +414,20 @@ void SceneCharacters::ServiceFollow(Entry& entry, const api::WorldFrame& frame, 
         return;
     }
 
+    if (target_entity != rt.target_profile_entity) {
+        rt.target_profile_entity = target_entity;
+        rt.target_profile = {};
+        rt.profile_retry_cooldown = 0.f;
+    }
+    if ((!rt.self_profile.valid || (target_entity && !rt.target_profile.valid)) && rt.profile_retry_cooldown <= 0.f) {
+        if (!rt.self_profile.valid)
+            rt.self_profile = rt.navigation->ReadMovementProfile(frame);
+        if (target_entity && !rt.target_profile.valid)
+            rt.target_profile = rt.navigation->ReadMovementProfile(frame, target_entity);
+        if (!rt.self_profile.valid || (target_entity && !rt.target_profile.valid))
+            rt.profile_retry_cooldown = 1.0f;
+    }
+
     FollowTickInput tick;
     tick.dt = dt;
     tick.distances = entry.follow.distances;
@@ -413,8 +438,11 @@ void SceneCharacters::ServiceFollow(Entry& entry, const api::WorldFrame& frame, 
     tick.target_yaw_degrees = target_pose.yaw_degrees;
     tick.has_navigation = telemetry.has_navigation;
     tick.on_navmesh = telemetry.on_navmesh;
+    tick.in_standby_anim_zone = telemetry.in_standby_anim_zone;
     tick.active_motion = telemetry.motion;
     tick.nav_state = telemetry.nav_state;
+    tick.self_profile = rt.self_profile;
+    tick.target_profile = rt.target_profile;
 
     if (entry.follow.mode == FollowMode::Player && formation_plan) {
         const auto idx_it = formation_plan->assigned_slots.find(entry.status.id);

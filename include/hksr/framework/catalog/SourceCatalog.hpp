@@ -20,10 +20,15 @@ class SourceCatalog {
     // An external package can reuse official action sources only through its
     // exact declared config/prefab pair. IDs and filenames aren't substituted.
     std::vector<api::PlayerCatalogRow> PackageSources(const CharacterPackage& package) const;
+    std::uint32_t ResolveNpcAvatarId(const api::NpcCatalogRow& npc) const;
+    CharacterPackage ResolveNpcPackage(const api::NpcCatalogRow& npc) const;
     static CharacterPackage NpcPackage(const api::NpcCatalogRow& npc);
     static CharacterPackage PlayerPackage(const api::PlayerCatalogRow& player);
     static CharacterPackage SkinPackage(const api::CharacterSkinStatus&);
+    static CharacterPackage MonsterPackage(const api::MonsterCatalogRow& monster);
     static BattlePresentation SkinPresentation(BattlePresentation, const api::CharacterSkinStatus&);
+    static BattlePresentation Presentation(const std::string& prefab, const std::string& character_config,
+                                           const api::PresentationConfigInput& config);
     static BattlePresentation Presentation(const api::AvatarCatalogRow& avatar,
                                            const api::PresentationConfigInput& config);
 
@@ -43,6 +48,7 @@ class SourcePreparation {
     SourcePreparation(api::CharacterCatalog rows, CatalogQueries queries);
     void Player(PlayerKey key);
     void Skin(std::shared_ptr<api::CharacterSkin> skin);
+    void Monster(std::uint32_t template_id);
     void Package(CharacterPackage package);
     // At most one presentation read per call, on the official thread.
     void Advance();
@@ -56,11 +62,13 @@ class SourcePreparation {
     }
 
   private:
+    void LoadPresentation(const std::string& prefab, const std::string& character_config);
     void SelectBattle(std::uint32_t avatar);
     void SelectExpressions(const CharacterPackage& package);
     SourceCatalog catalog_;
     CatalogQueries queries_;
     std::optional<api::PlayerCatalogRow> player_;
+    std::optional<api::MonsterCatalogRow> monster_;
     std::optional<CharacterPackage> package_;
     std::map<std::string, api::PresentationConfigInput> presentations_;
     std::map<std::string, api::AdventureExpressionSources> expressions_;

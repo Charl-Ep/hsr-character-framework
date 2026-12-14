@@ -152,7 +152,14 @@ Json SerializeActor(const SceneCharacterStatus& c, bool include_dev_fields) {
                 {"package", c.package.id},
                 {"npc_id", std::to_string(c.package.npc_id)},
                 {"avatar_id", std::to_string(c.package.avatar_id)},
+                {"monster_id", std::to_string(c.package.monster_id)},
                 {"skin_id", std::to_string(c.skin_id)},
+                {"capabilities",
+                 {{"has_exploration", c.capabilities.has_exploration},
+                  {"has_battle", c.capabilities.has_battle},
+                  {"default_domain", FormatDomain(c.capabilities.default_domain)},
+                  {"supports_follow", c.capabilities.supports_follow},
+                  {"supports_gaze", c.capabilities.supports_gaze}}},
                 {"creation", std::to_string(c.creations)},
                 {"revision", std::to_string(c.revision)},
                 {"active_revision", std::to_string(c.active_revision)},
@@ -256,10 +263,10 @@ Json SerializeActor(const SceneCharacterStatus& c, bool include_dev_fields) {
         }
         if (c.playback)
             out["voice_requests"] = c.playback->voice_requests;
-        if (!c.model_parts.empty()) {
-            out["model_parts"] = Json::object();
-            for (const auto& part : c.model_parts)
-                out["model_parts"][part.renderer] = part.visible;
+        if (!c.package_settings.empty()) {
+            out["package_settings"] = Json::object();
+            for (const auto& setting : c.package_settings)
+                std::visit([&](const auto& v) { out["package_settings"][setting.id] = v; }, setting.value);
         }
         if (c.segment_contact)
             out["segment_contact"] = {{"bound", c.segment_contact->bound},
@@ -355,6 +362,8 @@ Json SerializeSources(const ApplicationSnapshot& s) {
                             {"skin", player->key.skin}};
         } else if (const auto* skin = std::get_if<BrowseSkin>(&r.input))
             row["input"] = {{"kind", "skin"}, {"skin_id", std::to_string(skin->skin_id)}};
+        else if (const auto* monster = std::get_if<BrowseMonster>(&r.input))
+            row["input"] = {{"kind", "monster"}, {"monster_id", std::to_string(monster->id)}};
         else
             row["input"] = {{"kind", "package"}, {"package_id", std::get<CharacterPackage>(r.input).id}};
         if (r.result.character)
@@ -384,7 +393,8 @@ Json SerializeCatalog(const ApplicationSnapshot& s) {
                 {"sources", SerializeSources(s)},
                 {"npcs", Json::array()},
                 {"players", Json::array()},
-                {"skins", Json::array()}};
+                {"skins", Json::array()},
+                {"monsters", Json::array()}};
     if (!s.catalog)
         return out;
     const auto& c = *s.catalog;
@@ -410,6 +420,16 @@ Json SerializeCatalog(const ApplicationSnapshot& s) {
                                       {"name", r.name},
                                       {"path_name", r.path_name},
                                       {"default_skin_name", r.default_skin_name}});
+        for (const auto& r : c.rows->monsters.rows)
+            out["monsters"].push_back({{"monster_id", std::to_string(r.id)},
+                                       {"group_id", std::to_string(r.group_id)},
+                                       {"rank", static_cast<int>(r.rank)},
+                                       {"atlas_sort", r.atlas_sort},
+                                       {"camp_id", r.camp_id},
+                                       {"camp_name", r.camp_name},
+                                       {"character_config", r.character_config},
+                                       {"prefab", r.prefab},
+                                       {"name", r.name}});
     }
     if (c.skins) {
         out["skins_complete"] = c.skins->complete;
@@ -678,7 +698,12 @@ std::optional<CharacterCommand> TryParseStandardCommand(const Json& v) {
             RequireFields(s, {"kind", "skin_id"});
             return PrepareSource{BrowseSkin{ParseU32(s.at("skin_id"))}};
         }
-        throw std::invalid_argument("source kind must be npc, player or skin; external asset upload is not exposed");
+        if (kind == "monster") {
+            RequireFields(s, {"kind", "monster_id"});
+            return PrepareSource{BrowseMonster{ParseU32(s.at("monster_id"))}};
+        }
+        throw std::invalid_argument(
+            "source kind must be npc, player, skin or monster; external asset upload is not exposed");
     }
     if (op == "retry_source" || op == "release_source") {
         RequireFields(v, {"op", "source_request"});

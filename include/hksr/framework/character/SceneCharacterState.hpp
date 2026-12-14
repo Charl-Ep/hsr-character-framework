@@ -52,6 +52,15 @@ inline std::string FormatLookSupportCode(const LookSupportStatus& status) {
         out += (out.empty() ? "source=" : "; source=") + status.source;
     return out;
 }
+struct ActorCapabilities {
+    bool has_exploration = true;
+    bool has_battle = false;
+    ActionDomain default_domain = ActionDomain::Exploration;
+    bool supports_follow = true;
+    bool supports_gaze = true;
+    bool framework_auto_gaze = false;
+    bool uses_independent_clips = false;
+};
 struct SceneCharacterStatus {
     std::uint64_t id = 0, creations = 0;
     std::uint64_t revision = 0, active_revision = 0;
@@ -62,6 +71,7 @@ struct SceneCharacterStatus {
     bool enabled = true, active = false, deleting = false;
     std::size_t retiring = 0, pending_inputs = 0;
     std::string scene, error;
+    ActorCapabilities capabilities;
     std::string battle_idle_state;
     std::string presentation_phase;
     bool visual_phase_override = false;
@@ -91,7 +101,7 @@ struct SceneCharacterStatus {
     std::vector<std::string> action_package_errors;
     std::optional<ExpressionProfileStatus> expression;
     std::optional<LocalInteractionView> interaction;
-    std::vector<ModelPartVisibility> model_parts;
+    std::vector<PackageSettingState> package_settings;
     std::optional<SegmentContactStatus> segment_contact;
 };
 }

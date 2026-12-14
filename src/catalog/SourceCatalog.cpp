@@ -1,7 +1,34 @@
 #include <hksr/framework/catalog/SourceCatalog.hpp>
 #include <algorithm>
 #include <stdexcept>
+#include <string_view>
 namespace hksr::framework {
+namespace {
+std::string_view PathBasename(std::string_view path) {
+    const auto slash = path.find_last_of("/\\");
+    return slash == std::string_view::npos ? path : path.substr(slash + 1);
+}
+std::string ExtractTrailblazerNpcToken(std::string_view model_config) {
+    const auto base = PathBasename(model_config);
+    constexpr std::string_view kPrefix = "NPC_Avatar_";
+    constexpr std::string_view kSuffix = "_Entity.json";
+    if (base.size() <= kPrefix.size() + kSuffix.size())
+        return {};
+    if (base.substr(0, kPrefix.size()) != kPrefix || base.substr(base.size() - kSuffix.size()) != kSuffix)
+        return {};
+    const auto inner = base.substr(kPrefix.size(), base.size() - kPrefix.size() - kSuffix.size());
+    for (const std::string_view marker : {"_PlayerBoy_", "_PlayerGirl_"}) {
+        const auto pos = inner.rfind(marker);
+        if (pos == std::string_view::npos)
+            continue;
+        const auto digits = inner.substr(pos + marker.size());
+        if (!digits.empty() &&
+            std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }))
+            return std::string(inner.substr(pos + 1));
+    }
+    return {};
+}
+}
 BattleSourceChoice SourceCatalog::Battle(std::uint32_t avatar) const {
     BattleSourceChoice out;
     for (const auto& row : rows_.avatars.rows)
@@ -28,6 +55,27 @@ std::vector<api::PlayerCatalogRow> SourceCatalog::PackageSources(const Character
             if (row.character_config == package.appearance->character_config &&
                 row.prefab == package.appearance->template_prefab)
                 out.push_back(row);
+    return out;
+}
+std::uint32_t SourceCatalog::ResolveNpcAvatarId(const api::NpcCatalogRow& npc) const {
+    const auto token = ExtractTrailblazerNpcToken(npc.model_config);
+    if (token.empty())
+        return 0;
+    const std::string expected_config = "LocalPlayer_" + token + "_Config.json";
+    std::uint32_t avatar = 0;
+    for (const auto& row : rows_.players.rows) {
+        if (row.avatar == 0 || PathBasename(row.character_config) != expected_config)
+            continue;
+        if (avatar == 0)
+            avatar = row.avatar;
+        else if (avatar != row.avatar)
+            return 0; // ambiguous official Avatar match
+    }
+    return avatar;
+}
+CharacterPackage SourceCatalog::ResolveNpcPackage(const api::NpcCatalogRow& npc) const {
+    auto out = NpcPackage(npc);
+    out.avatar_id = ResolveNpcAvatarId(npc);
     return out;
 }
 CharacterPackage SourceCatalog::NpcPackage(const api::NpcCatalogRow& npc) {
@@ -57,6 +105,14 @@ CharacterPackage SourceCatalog::SkinPackage(const api::CharacterSkinStatus& skin
         Appearance{skin.adventure_model, {}, skin.adventure_config, skin.adventure_config, ShapeData::None};
     return package;
 }
+CharacterPackage SourceCatalog::MonsterPackage(const api::MonsterCatalogRow& monster) {
+    CharacterPackage out;
+    out.id = "official-monster:" + std::to_string(monster.id);
+    out.display_name = !monster.name.empty() ? monster.name : (out.id + " | " + monster.character_config);
+    out.monster_id = monster.id;
+    out.construction = ConstructionKind::BattleActor;
+    return out;
+}
 BattlePresentation SourceCatalog::SkinPresentation(BattlePresentation result, const api::CharacterSkinStatus& skin) {
     if (result.model.character_config != skin.battle_config)
         throw std::invalid_argument("skin battle configuration differs from its selected Avatar source");
@@ -64,14 +120,18 @@ BattlePresentation SourceCatalog::SkinPresentation(BattlePresentation result, co
     result.model.event_files = skin.battle_event_files;
     return result;
 }
-BattlePresentation SourceCatalog::Presentation(const api::AvatarCatalogRow& avatar,
+BattlePresentation SourceCatalog::Presentation(const std::string& prefab, const std::string& character_config,
                                                const api::PresentationConfigInput& config) {
-    if (config.path != avatar.character_config || avatar.prefab.empty())
+    if (config.path != character_config || prefab.empty())
         throw std::invalid_argument("presentation input does not match the selected official source");
     if (!config.event_files.available || !config.disabled_event_layers.available)
         throw std::invalid_argument("official presentation event inputs were not read");
-    return {{avatar.prefab, config.event_files.values, config.disabled_event_layers.values, config.path},
+    return {{prefab, config.event_files.values, config.disabled_event_layers.values, config.path},
             config.initial_state};
+}
+BattlePresentation SourceCatalog::Presentation(const api::AvatarCatalogRow& avatar,
+                                               const api::PresentationConfigInput& config) {
+    return Presentation(avatar.prefab, avatar.character_config, config);
 }
 SourcePreparation::SourcePreparation(api::CharacterCatalog rows, api::OfficialCatalog& api)
     : SourcePreparation(std::move(rows),
@@ -82,6 +142,7 @@ SourcePreparation::SourcePreparation(api::CharacterCatalog rows, CatalogQueries 
 void SourcePreparation::Player(PlayerKey key) {
     result_ = {};
     player_.reset();
+    monster_.reset();
     package_.reset();
     unsigned matches = 0;
     for (const auto& row : catalog_.Rows().players.rows)
@@ -93,18 +154,55 @@ void SourcePreparation::Player(PlayerKey key) {
         player_.reset();
         result_.summary.finished = true;
         result_.summary.errors.push_back(matches ? "selected Player tuple is ambiguous"
-                                                : "selected Player tuple is absent");
+                                                 : "selected Player tuple is absent");
+    }
+}
+void SourcePreparation::Monster(std::uint32_t template_id) {
+    result_ = {};
+    player_.reset();
+    monster_.reset();
+    package_.reset();
+    unsigned matches = 0;
+    for (const auto& row : catalog_.Rows().monsters.rows)
+        if (row.id == template_id) {
+            monster_ = row;
+            ++matches;
+        }
+    if (matches != 1) {
+        monster_.reset();
+        result_.summary.finished = true;
+        result_.summary.errors.push_back(matches ? "selected MonsterTemplateID has multiple rows"
+                                                 : "selected MonsterTemplateID is absent");
+        return;
+    }
+    if (monster_->prefab.empty() || monster_->character_config.empty()) {
+        monster_.reset();
+        result_.summary.finished = true;
+        result_.summary.errors.push_back("selected MonsterTemplate row has no prefab or Battle config");
     }
 }
 void SourcePreparation::Package(CharacterPackage package) {
     result_ = {};
     player_.reset();
+    monster_.reset();
+    if (package.source == SourceKind::Official && package.npc_id && !package.appearance && package.avatar_id == 0) {
+        const api::NpcCatalogRow* matched = nullptr;
+        unsigned count = 0;
+        for (const auto& npc : catalog_.Rows().npcs.rows)
+            if (npc.id == package.npc_id) {
+                matched = &npc;
+                ++count;
+            }
+        if (count == 1)
+            package.avatar_id = catalog_.ResolveNpcAvatarId(*matched);
+    }
     package_ = std::move(package);
     result_.summary.character = package_;
 }
 void SourcePreparation::Skin(std::shared_ptr<api::CharacterSkin> skin) {
     result_ = {};
     player_.reset();
+    monster_.reset();
     package_.reset();
     if (!skin || !skin->Status().prepared || skin->Status().closed)
         throw std::invalid_argument("selected skin preparation failed");
@@ -113,6 +211,28 @@ void SourcePreparation::Skin(std::shared_ptr<api::CharacterSkin> skin) {
     result_.summary.character = SourceCatalog::SkinPackage(status);
     result_.summary.errors = status.errors;
 }
+void SourcePreparation::LoadPresentation(const std::string& prefab, const std::string& character_config) {
+    auto found = presentations_.find(character_config);
+    if (found == presentations_.end()) {
+        api::PresentationConfigInput input;
+        input.path = character_config;
+        try {
+            input = queries_.presentation(character_config);
+        } catch (const std::exception& error) {
+            input.event_files.error = input.disabled_event_layers.error = error.what();
+        }
+        found = presentations_.emplace(character_config, std::move(input)).first;
+    }
+    try {
+        auto presentation = SourceCatalog::Presentation(prefab, character_config, found->second);
+        if (result_.skin)
+            presentation = SourceCatalog::SkinPresentation(std::move(presentation), result_.skin->Status());
+        result_.summary.presentation = std::move(presentation);
+    } catch (const std::exception& error) {
+        result_.summary.errors.push_back(error.what());
+    }
+    result_.summary.finished = true;
+}
 void SourcePreparation::SelectBattle(std::uint32_t avatar) {
     result_.summary.battle = catalog_.Battle(avatar);
     if (result_.summary.battle.status != SourceResolution::Ready) {
@@ -120,26 +240,7 @@ void SourcePreparation::SelectBattle(std::uint32_t avatar) {
         return;
     }
     const auto& source = result_.summary.battle.candidates.front();
-    auto found = presentations_.find(source.character_config);
-    if (found == presentations_.end()) {
-        api::PresentationConfigInput input;
-        input.path = source.character_config;
-        try {
-            input = queries_.presentation(source.character_config);
-        } catch (const std::exception& error) {
-            input.event_files.error = input.disabled_event_layers.error = error.what();
-        }
-        found = presentations_.emplace(source.character_config, std::move(input)).first;
-    }
-    try {
-        auto presentation = SourceCatalog::Presentation(source, found->second);
-        if (result_.skin)
-            presentation = SourceCatalog::SkinPresentation(std::move(presentation), result_.skin->Status());
-        result_.summary.presentation = std::move(presentation);
-    } catch (const std::exception& error) {
-        result_.summary.errors.push_back(error.what());
-    }
-    result_.summary.finished = true; // exploration source remains usable on battle errors
+    LoadPresentation(source.prefab, source.character_config);
 }
 void SourcePreparation::SelectExpressions(const CharacterPackage& package) {
     if (!queries_.expressions || package.source != SourceKind::Official)
@@ -213,6 +314,13 @@ void SourcePreparation::Advance() {
         SelectBattle(avatar);
         return;
     }
+    if (monster_) {
+        result_.summary.character = SourceCatalog::MonsterPackage(*monster_);
+        result_.summary.battle.status = SourceResolution::Ready;
+        result_.summary.battle.candidates = {{0, monster_->character_config, monster_->prefab}};
+        LoadPresentation(monster_->prefab, monster_->character_config);
+        return;
+    }
     if (!player_) {
         result_.summary.finished = true;
         return;
@@ -229,6 +337,7 @@ PreparedSource SourcePreparation::Take() {
     auto result = std::move(result_);
     result_ = {};
     player_.reset();
+    monster_.reset();
     package_.reset();
     return result;
 }

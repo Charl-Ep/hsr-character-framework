@@ -21,7 +21,7 @@
     "EnhancedVariant": "强化",
     "SkinAppearance": "皮肤",
     "DefaultAppearance": "默认",
-    "Outfit": "衣物",
+    "PackageSettings": "外部包设置",
     "VisualSettings": "设置",
     "HitResponseSetting": "受击表现",
     "TechnicalInputs": "开发条件",
@@ -287,7 +287,14 @@
     "FollowCustomOffset": "自定义局部偏移",
     "FormationFreeHint": "自由散跟模式下，各角色按自身距离与可选局部偏移独立跟随；选择左侧预设或新建编队即可编排多角色阵型。",
     "RecentPackages": "已记录的外部包",
-    "NoRecentPackages": "读取成功后的角色包路径会自动记录在这里，点击即可直接读取。"
+    "NoRecentPackages": "读取成功后的角色包路径会自动记录在这里，点击即可直接读取。",
+    "OfficialMonster": "战斗敌人",
+    "MonsterRankAll": "全部",
+    "MonsterRankBoss": "首领",
+    "MonsterRankBigBoss": "周本首领",
+    "MonsterRankLittleBoss": "首领",
+    "MonsterRankElite": "强敌",
+    "MonsterRankRegular": "一般敌人"
   },
   "source_names": {
     "family:tingyun": "停云",

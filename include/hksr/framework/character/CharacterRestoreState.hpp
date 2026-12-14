@@ -1,8 +1,9 @@
 #pragma once
+#include <hksr/framework/assets/PackageSettings.hpp>
 #include <hksr/framework/presentation/scene/VisualProgramState.hpp>
 #include <hksr/framework/tasks/TaskControlTypes.hpp>
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 
 namespace hksr::framework {
@@ -19,6 +20,6 @@ struct CharacterRestoreState {
     unsigned playback_rate = 1;
     // Logical requested selection, retained across model epochs and disk layouts.
     std::optional<ExpressionSelection> expression_selection;
-    std::set<std::string> hidden_model_parts;
+    std::map<std::string, PackageSettingValue> package_settings;
 };
 } // namespace hksr::framework

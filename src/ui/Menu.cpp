@@ -4,6 +4,7 @@
 #include "CharacterStatus.hpp"
 #include "CurrentMapCharacters.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace hksr::framework::ui {
@@ -237,16 +238,16 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
                 if (selected.active && selected.session->phase == SessionPhase::Active &&
                     queried_creation_ != selected.creations) {
                     queried_creation_ = selected.creations;
-                    if (!selected.package.UsesIndependentClips() &&
-                        (PureNpc(selected.package) || !selected.package.action_packages.empty() ||
-                         !selected.package.actions_file.empty()))
+                    if (selected.capabilities.has_exploration && !selected.package.UsesIndependentClips() &&
+                        (selected.package.construction == ConstructionKind::MapNpc ||
+                         !selected.package.action_packages.empty() || !selected.package.actions_file.empty()))
                         Post(host, ReadCharacterNpcActions{actor_});
                     Post(host, BrowseCharacterActions{actor_});
                 }
             }
             ImGui::Separator();
             const std::pair<const char*, MenuPage> tabs[] = {{L(UiText::Actions), MenuPage::Actions},
-                                                             {L(UiText::Outfit), MenuPage::Outfit},
+                                                             {L(UiText::PackageSettings), MenuPage::PackageSettings},
                                                              {L(UiText::Controls), MenuPage::Controls}
 #if HKSR_DEVELOPMENT
                                                              ,
@@ -257,10 +258,11 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             if (page_ == MenuPage::Diagnostics)
                 page_ = MenuPage::Actions;
 #endif
-            if (page_ == MenuPage::Outfit && selected.model_parts.empty())
+            const bool has_package_settings = !selected.package_settings.empty();
+            if (page_ == MenuPage::PackageSettings && !has_package_settings)
                 page_ = MenuPage::Actions;
             for (const auto& item : tabs) {
-                if (item.second == MenuPage::Outfit && selected.model_parts.empty())
+                if (item.second == MenuPage::PackageSettings && !has_package_settings)
                     continue;
                 if (item.second != MenuPage::Actions)
                     ImGui::SameLine();
@@ -276,14 +278,8 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
             ImGui::BeginChild("page", {0, 0});
             if (page_ == MenuPage::Actions)
                 Actions(host, snapshot, selected);
-            else if (page_ == MenuPage::Outfit) {
-                for (const auto& part : selected.model_parts) {
-                    bool visible = part.visible;
-                    const auto label = part.label + "###model-part-" + part.renderer;
-                    if (ImGui::Checkbox(label.c_str(), &visible))
-                        Post(host, SetCharacterModelPartVisible{selected.id, selected.creations, part.renderer, visible});
-                }
-            }
+            else if (page_ == MenuPage::PackageSettings)
+                PackageSettings(host, selected);
             else if (page_ == MenuPage::Controls)
                 Controls(host, snapshot, selected);
 #if HKSR_DEVELOPMENT
@@ -305,6 +301,81 @@ void Menu::Render(ApplicationService& host, const ApplicationSnapshot& snapshot)
     if (task_inputs_)
         TaskInputs(host, snapshot);
     ImGui::PopStyleVar(4);
+}
+void Menu::PackageSettings(ApplicationService& host, const SceneCharacterStatus& selected) {
+    auto draw_setting = [&](const PackageSettingState& s) {
+        const auto label = s.label + "###pkg-setting-" + s.id;
+        if (s.kind == PackageSettingKind::Toggle) {
+            bool checked = std::get<bool>(s.value);
+            if (ImGui::Checkbox(label.c_str(), &checked))
+                Post(host, SetCharacterPackageSetting{selected.id, selected.creations, s.id, PackageSettingValue{checked}});
+            if (!s.description.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", s.description.c_str());
+        } else if (s.kind == PackageSettingKind::Slider) {
+            float value = std::get<float>(s.value);
+            const float def = std::get<float>(s.default_value);
+            if (ImGui::SliderFloat(label.c_str(), &value, s.min_value, s.max_value, "%.1f"))
+                Post(host, SetCharacterPackageSetting{selected.id, selected.creations, s.id, PackageSettingValue{value}});
+            if (!s.description.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", s.description.c_str());
+            ImGui::SameLine();
+            char reset_buf[32];
+            std::snprintf(reset_buf, sizeof(reset_buf), "%.0f", def);
+            const auto reset_label = std::string(reset_buf) + "##reset-pkg-setting-" + s.id;
+            if (ImGui::SmallButton(reset_label.c_str()))
+                Post(host, SetCharacterPackageSetting{selected.id, selected.creations, s.id, PackageSettingValue{def}});
+        } else {
+            const auto& current_id = std::get<std::string>(s.value);
+            const char* preview = current_id.c_str();
+            for (const auto& opt : s.options) {
+                if (opt.id == current_id) {
+                    preview = opt.label.c_str();
+                    break;
+                }
+            }
+            if (ImGui::BeginCombo(label.c_str(), preview)) {
+                for (const auto& opt : s.options) {
+                    const bool is_selected = opt.id == current_id;
+                    const auto opt_label = opt.label + "###pkg-opt-" + s.id + "-" + opt.id;
+                    if (ImGui::Selectable(opt_label.c_str(), is_selected))
+                        Post(host,
+                             SetCharacterPackageSetting{selected.id, selected.creations, s.id, PackageSettingValue{opt.id}});
+                    if (is_selected)
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            if (!s.description.empty() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", s.description.c_str());
+        }
+        if (!s.description.empty()) {
+            ImGui::PushTextWrapPos(0.f);
+            ImGui::TextDisabled("%s", s.description.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    };
+
+    bool had_ungrouped = false;
+    std::vector<std::string> groups;
+    for (const auto& s : selected.package_settings) {
+        if (s.group.empty()) {
+            draw_setting(s);
+            had_ungrouped = true;
+        } else if (std::find(groups.begin(), groups.end(), s.group) == groups.end()) {
+            groups.push_back(s.group);
+        }
+    }
+    if (had_ungrouped && !groups.empty())
+        ImGui::Separator();
+    for (const auto& group : groups) {
+        const auto header = group + "###pkg-group-" + group;
+        if (ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            for (const auto& s : selected.package_settings) {
+                if (s.group == group)
+                    draw_setting(s);
+            }
+        }
+    }
 }
 void Menu::Diagnostics(ApplicationService& host, const ApplicationSnapshot& snapshot,
                        const SceneCharacterStatus& selected) {

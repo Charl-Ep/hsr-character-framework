@@ -258,6 +258,7 @@ class ActionPlayback {
     bool PrepareProgram(ActionReceipt&);
     void CommitProgram(const ActionReceipt&, void* animator, std::uint64_t boundary);
     void TickProgram(const api::WorldFrame&, api::ManagedObjects&);
+    api::CallResult PlayBodyState(void* animator, void* style, int hash, float transition, float start);
     int HashName(const std::string& name, api::ManagedObjects& objects);
     api::AnimationOverrideTarget OverrideTarget() {
         return {owner_, resources_, models_, actions_};

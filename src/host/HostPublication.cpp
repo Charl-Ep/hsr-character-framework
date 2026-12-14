@@ -72,6 +72,7 @@ void FrameworkHost::Publish(const std::optional<SceneAddress>& scene) {
             summary("npc", catalog.rows->npcs);
             summary("player", catalog.rows->players);
             summary("avatar", catalog.rows->avatars);
+            summary("monster", catalog.rows->monsters);
             for (const auto& row : catalog.rows->npcs.rows)
                 Trace("catalog npc id=" + std::to_string(row.id) + " config=" + row.character_config +
                       " entity_config=" + row.model_config);
@@ -91,6 +92,8 @@ void FrameworkHost::Publish(const std::optional<SceneAddress>& scene) {
                          << " skin=" << player->key.skin;
                 if (const auto* skin = std::get_if<BrowseSkin>(&request.input))
                     line << " avatar_skin=" << skin->skin_id;
+                if (const auto* monster = std::get_if<BrowseMonster>(&request.input))
+                    line << " monster=" << monster->id;
                 if (source.character)
                     line << " prepared=" << source.character->id;
                 if (!request.error.empty())

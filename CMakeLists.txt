@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(HksrCharacterFramework VERSION 2.1.0 LANGUAGES C CXX RC)
+project(HksrCharacterFramework VERSION 3.0.0 LANGUAGES C CXX RC)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "CharacterFramework requires an x64 MSVC-compatible Windows toolchain")
@@ -124,6 +124,14 @@ add_custom_target(FrameworkExplorationControllerAsset ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/exploration-base-controller.bundle"
         "$<TARGET_FILE_DIR:CharacterFramework>/Assets/exploration-base-controller.bundle")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/archetypes")
+    add_custom_target(FrameworkArchetypeAssets ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:CharacterFramework>/Assets/archetypes"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/archetypes"
+            "$<TARGET_FILE_DIR:CharacterFramework>/Assets/archetypes")
+    add_dependencies(FrameworkExplorationControllerAsset FrameworkArchetypeAssets)
+endif()
 add_custom_target(FrameworkBuiltinActionPackages ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/ActionPackages"
@@ -181,6 +189,11 @@ if(BUILD_TESTING)
     framework_target(LocatedPackageInputsTests)
     target_link_libraries(LocatedPackageInputsTests PRIVATE CharacterContent framework_json)
     add_test(NAME framework.located-package-inputs COMMAND LocatedPackageInputsTests)
+
+    add_executable(IndependentPackageTests tests/assets/IndependentPackageTests.cpp)
+    framework_target(IndependentPackageTests)
+    target_link_libraries(IndependentPackageTests PRIVATE CharacterContent framework_json)
+    add_test(NAME framework.independent-packages COMMAND IndependentPackageTests)
 
     add_executable(ExternalPackageRestoreTests tests/layout/ExternalPackageRestoreTests.cpp)
     framework_target(ExternalPackageRestoreTests)
@@ -269,9 +282,9 @@ if(BUILD_TESTING)
 endif()
 
 install(TARGETS CharacterFramework RUNTIME DESTINATION .)
-# Package the runtime copied by this build, not a subsequently replaced SDK
-# installation. This is the same DLL exercised by framework.dll.
-install(FILES "$<TARGET_FILE_DIR:CharacterFramework>/Hksr.Api.dll" DESTINATION .)
+# Hksr.Api.dll is owned and distributed exclusively by HksrModHost so multiple
+# plugins never ship conflicting SDK copies. Local build/CTest still copies
+# Hksr.Api.dll into the build directory for standalone test execution.
 install(FILES LICENSE DESTINATION .)
 install(FILES "${hksr_imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses/imgui)
 install(FILES "${hksr_minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses/minhook)
@@ -284,13 +297,11 @@ install(DIRECTORY ActionPackages/ DESTINATION ActionPackages FILES_MATCHING PATT
 install(FILES ActionPackages/README.md DESTINATION ActionPackages)
 install(FILES AudioCatalog/events.json DESTINATION AudioCatalog)
 install(FILES assets/exploration-base-controller.bundle DESTINATION Assets)
+install(DIRECTORY assets/archetypes/ DESTINATION Assets/archetypes OPTIONAL)
 install(DIRECTORY Scripts/ DESTINATION Scripts FILES_MATCHING PATTERN "*.json"
     PATTERN "*.sources.json" EXCLUDE)
 install(FILES docs/http-api.md docs/openapi.json docs/application-services.md docs/source-policy.md docs/presentation-profiles.md docs/visual-programs.md docs/task-runtime.md docs/secondary-motion.md docs/rendering-operations.md docs/effect-layouts.md docs/exploration-controller.md DESTINATION docs)
 install(FILES docs/script-api.md docs/script-api.d.ts DESTINATION docs)
 install(FILES docs/examples/standby.script.json DESTINATION docs/examples)
 install(FILES README.zh-CN.md README.en.md FORMAT.md DESTINATION .)
-# The imported SDK supplies its own notices; packaging never reaches into its
-# source checkout or assumes that the Framework's dependencies cover the SDK.
-install(DIRECTORY "${HksrApi_LICENSE_DIR}/" DESTINATION licenses/HksrApi)
 include(cmake/Distribution.cmake)

@@ -1,4 +1,5 @@
 #include <hksr/framework/catalog/CatalogBrowser.hpp>
+#include <hksr/framework/catalog/SourceList.hpp>
 #include <hksr/framework/character/CharacterPlan.hpp>
 #include <stdexcept>
 #include <iostream>
@@ -231,6 +232,70 @@ void TestCatalogBrowser() {
         Check(source->phase == SourceRequestPhase::Failed && std::get<BrowseSkin>(source->input).skin_id == 1100101 &&
               prepares == 1);
         Check(!source->result.character); // never falls back to DevSkinID or an NPC
+    }
+    {
+        auto make_monster = [](std::uint32_t id, std::uint32_t group_id, api::MonsterRank rank,
+                               std::int32_t atlas_sort, std::uint32_t camp_id, std::string camp_name,
+                               std::string config, std::string prefab, std::string name) {
+            api::MonsterCatalogRow r;
+            r.id = id;
+            r.group_id = group_id;
+            r.camp_id = camp_id;
+            r.atlas_sort = atlas_sort;
+            r.rank = rank;
+            r.name = std::move(name);
+            r.camp_name = std::move(camp_name);
+            r.character_config = std::move(config);
+            r.prefab = std::move(prefab);
+            return r;
+        };
+        std::vector<api::MonsterCatalogRow> monster_rows = {
+            make_monster(1001010, 1001010, api::MonsterRank::Minion, 50, 1, "Camp", "Monster/Minion.json", "Monster/Minion.prefab", "Soldier"),
+            make_monster(1001011, 1001010, api::MonsterRank::Minion, 51, 1, "Camp", "Monster/Minion2.json", "Monster/Minion.prefab", "Soldier Variant"),
+            make_monster(1004010, 1004010, api::MonsterRank::BigBoss, 10, 2, "BossCamp", "Monster/Boss.json", "Monster/Boss.prefab", "Phantylia"),
+            make_monster(1003010, 1003010, api::MonsterRank::LittleBoss, 20, 2, "BossCamp", "Monster/LittleBoss.json", "Monster/LittleBoss.prefab", "Kafka"),
+            make_monster(1002010, 1002010, api::MonsterRank::Elite, 30, 1, "Camp", "Monster/Elite.json", "Monster/Elite.prefab", "Automaton"),
+            make_monster(9000010, 9000010, api::MonsterRank::BigBoss, 0, 2, "Activity", "Monster/Activity.json", "Monster/Activity.prefab", "Activity Boss"),
+        };
+        const auto all = CanonicalMonsterIndices(monster_rows, "", MonsterRankFilter::All);
+        Check(all.size() == 4);
+        Check(monster_rows[all[0]].id == 1004010); // BigBoss first
+        Check(monster_rows[all[1]].id == 1003010); // LittleBoss second
+        Check(monster_rows[all[2]].id == 1002010); // Elite third
+        Check(monster_rows[all[3]].id == 1001010); // Canonical Minion (group_id == id) fourth; activity excluded
+        const auto bosses = CanonicalMonsterIndices(monster_rows, "", MonsterRankFilter::Boss);
+        Check(bosses.size() == 2 && monster_rows[bosses[0]].id == 1004010 && monster_rows[bosses[1]].id == 1003010);
+        const auto elites = CanonicalMonsterIndices(monster_rows, "", MonsterRankFilter::Elite);
+        Check(elites.size() == 1 && monster_rows[elites[0]].id == 1002010);
+        const auto regulars = CanonicalMonsterIndices(monster_rows, "", MonsterRankFilter::Regular);
+        Check(regulars.size() == 1 && monster_rows[regulars[0]].id == 1001010);
+
+        CatalogReaders monster_readers;
+        monster_readers.characters = [&] {
+            api::CharacterCatalog out;
+            out.npcs.enumerated = out.players.enumerated = out.avatars.enumerated = out.monsters.enumerated = true;
+            out.monsters.rows = monster_rows;
+            return out;
+        };
+        monster_readers.document = [](api::ActionConfigKind kind, const std::string& path) {
+            api::ActionConfigInput out;
+            out.kind = kind;
+            out.path = path;
+            out.loaded = true;
+            out.presentation = {path, {true, "StandBy", {}}, {true, {}, {}}, {true, {}, {}}};
+            return out;
+        };
+        CatalogBrowser browser(std::move(monster_readers));
+        const auto req = browser.Prepare(BrowseMonster{1004010});
+        Finish(browser);
+        const auto source = browser.Snapshot()->Source(req);
+        Check(source && source->phase == SourceRequestPhase::Ready && source->result.character &&
+              source->result.character->construction == ConstructionKind::BattleActor &&
+              source->result.character->monster_id == 1004010 &&
+              source->result.presentation && source->result.presentation->model.model_path == "Monster/Boss.prefab");
+        const auto plan = CharacterPlan::FromPrepared(browser.Prepared(req));
+        Check(plan.package.construction == ConstructionKind::BattleActor && plan.alternate &&
+              plan.action_sources.size() == 1 && plan.action_sources.front().domain == ActionDomain::Battle);
     }
     api::CharacterCatalog rows;
     rows.npcs.enumerated = rows.players.enumerated = rows.avatars.enumerated = true;
@@ -757,6 +822,45 @@ void TestCatalogBrowser() {
     reactions.RefreshDocument({api::ActionConfigKind::Battle, "Reactions/A"});
     Finish(reactions);
     Check(visual_reads == 2);
+    {
+        // BrowseNpc resolves Trailblazer official NPCs' outfit Avatar ID end-to-end into CharacterPlan.
+        CatalogReaders tb_readers;
+        tb_readers.characters = [] {
+            api::CharacterCatalog c;
+            c.npcs.enumerated = c.players.enumerated = c.avatars.enumerated = true;
+            c.npcs.rows = {
+                {1990, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Player_Config.json",
+                 "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Lad_PlayerBoy_00_Entity.json"},
+                {1991, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_PlayerBoy_00_Config.json",
+                 "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Lad_PlayerBoy_00_Entity.json"},
+                {1992, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_PlayerGirl_00_Config.json",
+                 "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Miss_PlayerGirl_00_Entity.json"},
+                {4002, "Config/ConfigCharacter/NPC/Servant/NPC_Servant_PlayerBoyServant_30_Config.json",
+                 "Config/ConfigEntity/NPC/Servant/NPC_Servant_PlayerBoyServant_30_Entity.json"},
+            };
+            c.players.rows = {
+                {8001, 8001, 0, 0, "Config/ConfigCharacter/LocalPlayer/LocalPlayer_PlayerBoy_00_Config.json",
+                 "Characters/CharacterPrefabs/Player/PlayerBoy_00/Player_Lad_PlayerBoy_00.prefab"},
+                {8002, 8002, 0, 0, "Config/ConfigCharacter/LocalPlayer/LocalPlayer_PlayerGirl_00_Config.json",
+                 "Characters/CharacterPrefabs/Player/PlayerGirl_00/Player_Miss_PlayerGirl_00.prefab"},
+            };
+            return c;
+        };
+        CatalogBrowser tb_browser(tb_readers);
+        const auto r1990 = tb_browser.Prepare(BrowseNpc{1990});
+        const auto r1991 = tb_browser.Prepare(BrowseNpc{1991});
+        const auto r1992 = tb_browser.Prepare(BrowseNpc{1992});
+        const auto r4002 = tb_browser.Prepare(BrowseNpc{4002});
+        Finish(tb_browser);
+        const auto p1990 = PlanOf(tb_browser, r1990);
+        const auto p1991 = PlanOf(tb_browser, r1991);
+        const auto p1992 = PlanOf(tb_browser, r1992);
+        const auto p4002 = PlanOf(tb_browser, r4002);
+        Check(p1990.package.npc_id == 1990 && p1990.package.avatar_id == 8001 && !p1990.alternate);
+        Check(p1991.package.npc_id == 1991 && p1991.package.avatar_id == 8001 && !p1991.alternate);
+        Check(p1992.package.npc_id == 1992 && p1992.package.avatar_id == 8002 && !p1992.alternate);
+        Check(p4002.package.npc_id == 4002 && p4002.package.avatar_id == 0 && !p4002.alternate);
+    }
     std::cout << "Catalog browser passed: shared reads, per-instance projections, source revision isolation, "
                  "production ready defaults, explicit retries and immutable snapshots; no game.\n";
 }

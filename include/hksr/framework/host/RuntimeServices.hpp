@@ -98,6 +98,7 @@ class RuntimeServices {
     api::RuntimeMetadata* metadata_ = nullptr;
     mutable api::LocalAssetBundle::Factory local_bundles_;
     mutable api::LookSupport::Factory look_support_;
+    mutable api::ArtAssemblySession::Factory art_assembly_;
     mutable api::ExplorationNavigationSession::Factory exploration_navigations_;
     std::unique_ptr<VisualProgramRuntime> programs_;
     std::vector<api::ActorAudioEvent> audio_events_;

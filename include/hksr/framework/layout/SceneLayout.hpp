@@ -20,7 +20,7 @@ struct SavedReadyAction {
 };
 using SavedAction =
     std::variant<NpcMotion, SavedConfiguredAction, SavedReadyAction, ProgramAction, BattleIdle, VisualActionKey>;
-using SavedSource = std::variant<BrowseNpc, BrowsePlayer, BrowseSkin, PackageLocator>;
+using SavedSource = std::variant<BrowseNpc, BrowsePlayer, BrowseSkin, BrowseMonster, PackageLocator>;
 struct SavedCharacter {
     std::uint64_t key = 0; // document-local identity; remapped on restoration
     SavedSource source;

@@ -8,6 +8,8 @@
 #include <hksr/framework/assets/RendererBindings.hpp>
 #include <hksr/managed/ManagedObjects.hpp>
 #include <hksr/model/MaterialConsumerDrain.hpp>
+#include <hksr/unity/LocalAssetBundle.hpp>
+#include <hksr/unity/SceneObjects.hpp>
 
 namespace hksr::framework {
 // Resolved once by the host. No addresses, class offsets or character-specific
@@ -30,8 +32,14 @@ struct ModelRendererTarget {
     void *template_materials = nullptr; // independent source Material[]
     void *instance_materials = nullptr; // material-only preserves unselected slots
 };
+struct PreparedMeshBinding {
+    std::string role;
+    void* renderer = nullptr;
+    void* mesh = nullptr;
+};
 struct ModelAssetReceipt {
     std::vector<MeshPreparation> meshes;
+    std::vector<PreparedMeshBinding> mesh_bindings;
     std::vector<TexturePreparation> textures;
     std::vector<MaterialPreparation> materials;
     std::vector<BonePalettePreparation> palettes;
@@ -49,7 +57,9 @@ class ModelAssets {
     ModelAssets& operator=(const ModelAssets&) = delete;
     ModelAssetReceipt Prepare(ModelAssetServices services, const ModelAssetInput& input,
                               void* rooted_instance_art_transform,
-                              const std::vector<ModelRendererTarget>& rooted_targets);
+                              const std::vector<ModelRendererTarget>& rooted_targets,
+                              const api::SceneObjects* scene = nullptr,
+                              const api::LocalAssetBundle::Factory& bundles = {});
     BindingResult Apply();
     BindingResult BeforeModelRelease();
     BindingResult Detach(); // restore renderer references; keep GC/owned assets

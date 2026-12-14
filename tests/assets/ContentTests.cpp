@@ -104,7 +104,11 @@ int main(int argc, char** argv) try {
                                               "material_only_roles[].\"author_note\""}) &&
           MaterialSlots(annotated_manifest).size() == mapping.size());
     mapped["meshes"][0]["visibility_label"] = "Outfit part";
-    Check(ParseAssetManifest(mapped.dump()).meshes.front().visibility_label == "Outfit part");
+    const auto legacy_vis = ParseAssetManifest(mapped.dump());
+    Check(legacy_vis.meshes.front().visibility_label == "Outfit part" && legacy_vis.settings.size() == 1 &&
+          legacy_vis.settings[0].id == "Body" && legacy_vis.settings[0].label == "Outfit part" &&
+          legacy_vis.settings[0].kind == PackageSettingKind::Toggle && legacy_vis.settings[0].default_toggle &&
+          legacy_vis.settings[0].renderers == std::vector<std::string>({"Body"}));
     auto cloned = mapped;
     Json derived = {{"renderer", "Skirt"}, {"clone_from", "Body"}, {"directory", "meshes/skirt"},
                     {"vertex_count", 3},   {"index_count", 3},     {"bone_paths", {"Root"}},

@@ -54,13 +54,31 @@ bool Path(const std::string &p) {
     return true;
 }
 SegmentContactInput SegmentContact(const Json& j, std::vector<std::string>* ignored_fields) {
-    detail::ReportUnknownFields(j, "segment_contact.", {"basis", "chains", "colliders", "bridges"}, ignored_fields);
+    Need(j.is_object(), "segment contact entry must be an object");
+    detail::ReportUnknownFields(j, "segment_contact.",
+                                {"basis", "chains", "colliders", "bridges", "closed", "margin", "drape", "smoothing"},
+                                ignored_fields);
     SegmentContactInput result;
     result.basis = Text(j, "basis");
     Need(Path(result.basis), "invalid contact basis path");
+    if (const auto it = j.find("closed"); it != j.end()) {
+        Need(it->is_boolean(), "segment contact closed must be boolean");
+        result.closed = it->get<bool>();
+    }
+    if (j.contains("margin")) {
+        result.margin = Number(j, "margin");
+        Need(result.margin >= 0.f, "invalid contact margin");
+    }
+    if (j.contains("drape")) {
+        result.drape = Number(j, "drape");
+        Need(result.drape >= 0.f && result.drape <= 1.f, "invalid contact drape");
+    }
+    if (j.contains("smoothing")) {
+        result.smoothing = Number(j, "smoothing");
+        Need(result.smoothing >= 0.f && result.smoothing <= .98f, "invalid contact smoothing");
+    }
     const auto& chains = j.at("chains");
-    const auto& bridges = j.at("bridges");
-    Need(chains.is_array() && bridges.is_array(), "contact chains and bridges must be arrays");
+    Need(chains.is_array(), "contact chains must be an array");
     std::set<std::string> ids;
     for (const auto& chain : chains) {
         detail::ReportUnknownFields(chain, "segment_contact.chains[].", {"id", "outward"}, ignored_fields);
@@ -75,15 +93,19 @@ SegmentContactInput SegmentContact(const Json& j, std::vector<std::string>* igno
         Need(Path(value.bone), "invalid contact anchor path");
         return value;
     };
-    for (const auto& bridge : bridges) {
-        detail::ReportUnknownFields(bridge, "segment_contact.bridges[].", {"first", "second", "radius"},
-                                    ignored_fields);
-        const auto radius = Number(bridge, "radius");
-        Need(radius > 0, "invalid contact bridge radius");
-        result.bridges.push_back({anchor(bridge.at("first")), anchor(bridge.at("second")), radius});
+    if (const auto it = j.find("bridges"); it != j.end()) {
+        Need(it->is_array(), "contact bridges must be an array");
+        for (const auto& bridge : *it) {
+            detail::ReportUnknownFields(bridge, "segment_contact.bridges[].", {"first", "second", "radius"},
+                                        ignored_fields);
+            const auto radius = Number(bridge, "radius");
+            Need(radius > 0, "invalid contact bridge radius");
+            result.bridges.push_back({anchor(bridge.at("first")), anchor(bridge.at("second")), radius});
+        }
     }
-    Need(result.chains.size() >= 3 && (!result.colliders.empty() || !result.bridges.empty()),
-         "segment contact requires a ring of chains and at least one capsule");
+    const std::size_t min_chains = result.closed ? 3 : 2;
+    Need(result.chains.size() >= min_chains && (!result.colliders.empty() || !result.bridges.empty()),
+         "segment contact requires enough chains and at least one capsule");
     return result;
 }
 } // namespace
@@ -228,8 +250,15 @@ api::ArtSecondaryMotionInput ParseSecondaryMotion(std::string_view text,
         *segment_contact = {};
         if (const auto contact = j.find("segment_contact"); contact != j.end())
             try {
-                segment_contact->input = SegmentContact(*contact, ignored_fields);
+                if (contact->is_array()) {
+                    Need(!contact->empty(), "segment contact array cannot be empty");
+                    for (const auto& entry : *contact)
+                        segment_contact->inputs.push_back(SegmentContact(entry, ignored_fields));
+                } else {
+                    segment_contact->inputs.push_back(SegmentContact(*contact, ignored_fields));
+                }
             } catch (const std::exception& error) {
+                segment_contact->inputs.clear();
                 segment_contact->error = error.what();
             }
     }

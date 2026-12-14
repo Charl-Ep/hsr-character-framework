@@ -183,7 +183,7 @@ void ActionPlayback::StartReady(const ReadyState& request, void* animator, void*
         receipt.outcome = ActionOutcome::Cancelled;
         return;
     }
-    receipt.call = actions_.PlayFreeStyleState(style, edge_hash ? edge_hash : hash, edge.blend, 0);
+    receipt.call = PlayBodyState(animator, style, edge_hash ? edge_hash : hash, edge.blend, 0);
     receipt.outcome = receipt.call.returned ? ActionOutcome::Returned : ActionOutcome::CallFailed;
     status_.ready_note = "base-config ready " + std::to_string(from) + " -> " + std::to_string(target.skill_index) +
                          " variant=" + std::to_string(target.variant_index) +
@@ -250,7 +250,7 @@ void ActionPlayback::TickReady(void* animator, void* style, const api::WorldFram
         if (transition.value || ready_->reversing || !std::isfinite(now.normalized_time) || now.normalized_time < 1)
             return;
         const auto target_hash = ready_->pose_hash;
-        const auto result = actions_.PlayFreeStyleState(style, target_hash, 0, 0);
+        const auto result = PlayBodyState(animator, style, target_hash, 0, 0);
         if (Ended() || revision != intent_revision_ || !ready_)
             return;
         if (!result.returned) {

@@ -66,8 +66,8 @@ class SceneCharacters {
     void InvalidateNpcMotionSource(std::uint64_t id);
     void InvalidateNpcMotionSources();
     void SelectExpression(std::uint64_t id, ExpressionSelection);
-    void SetModelPartVisible(std::uint64_t id, std::uint64_t creation, std::string_view renderer, bool visible,
-                             const api::WorldFrame& frame);
+    void SetPackageSetting(std::uint64_t id, std::uint64_t creation, std::string_view setting_id,
+                           const PackageSettingValue& value, const api::WorldFrame& frame);
     void ChooseInteraction(std::uint64_t id, std::uint64_t creation, std::uint64_t revision,
                            std::optional<std::size_t> choice, bool close, const api::WorldFrame&);
     void ConfigureLocalInteraction(std::function<api::PlacementSnapshot(const api::WorldFrame&)> player,
@@ -148,6 +148,10 @@ class SceneCharacters {
         FollowStatus status;
         api::GameEntity* last_player_entity = nullptr;
         std::optional<api::Position3> last_player_pos;
+        api::ExplorationMovementProfile self_profile;
+        api::ExplorationMovementProfile target_profile;
+        api::GameEntity* target_profile_entity = nullptr;
+        float profile_retry_cooldown = 0.f;
         float off_mesh_snap_cooldown = 0.f;
         float off_mesh_stuck_seconds = 0.f;
         bool braking_for_action = false;

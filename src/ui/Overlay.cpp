@@ -14,7 +14,9 @@
 #include <filesystem>
 #include <stdexcept>
 #include <sstream>
+#include <cfloat>
 #include <cstring>
+#include <vector>
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
 namespace hksr::framework::ui {
@@ -57,7 +59,11 @@ struct Overlay::State {
     ComPtr<ID3D11DeviceContext1> context;
     ComPtr<ID3DDeviceContextState> render_state;
     bool win32 = false, dx11 = false, visible = true, stopped = false, failed = false;
+    bool external_wndproc = false;
     bool foreground = true, toggle_down = false;
+    Overlay::VirtualPointerHooks vp_hooks;
+    bool vp_was_active = false;
+    std::uint32_t vp_held_mask = 0;
     ApplicationService* application = nullptr;
     std::function<void(bool)> request_mouse;
     MouseRouting mouse_routes, raw_routes;
@@ -185,6 +191,150 @@ struct Overlay::State {
                                    nullptr);
         return hovered != nullptr;
     }
+    // Returns true if the message was consumed (caller must not forward to game).
+    // For consumed WM_INPUT, calls DefWindowProcW so Windows cleans up HRAWINPUT.
+    bool ProcessMessageLocked(HWND target_window, UINT msg, WPARAM w, LPARAM l) {
+        bool handled = false;
+        if (imgui && window == target_window && !stopped) {
+            ContextScope scope(imgui);
+            const bool toggle = (msg == WM_SYSKEYDOWN || msg == WM_KEYDOWN) && w == 'H' && (l & (1LL << 29));
+            if (toggle) {
+                if (!toggle_down)
+                    visible = !visible;
+                toggle_down = true;
+                handled = true;
+            }
+            if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && w == 'H')
+                toggle_down = false;
+            try {
+                auto& io = ImGui::GetIO();
+                if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !w)) {
+                    foreground = false;
+                    toggle_down = false;
+                    mouse_routes.Reset();
+                    raw_routes.Reset();
+                    io.AddFocusEvent(false);
+                }
+                if (msg == WM_SETFOCUS || (msg == WM_ACTIVATEAPP && w)) {
+                    foreground = true;
+                    io.AddFocusEvent(true);
+                }
+                const bool mouse = msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
+                const bool vp_active = vp_hooks.is_active && vp_hooks.is_active();
+                if (vp_active && (mouse || msg == WM_SETCURSOR)) {
+                    return false;
+                }
+                // Continue delivering releases/focus while hidden so a
+                // captured button never stays stuck on the next opening.
+                const bool release = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP ||
+                                     msg == WM_XBUTTONUP || msg == WM_KEYUP || msg == WM_SYSKEYUP ||
+                                     msg == WM_KILLFOCUS || msg == WM_SETFOCUS || msg == WM_DESTROY;
+                if (visible || release)
+                    ImGui_ImplWin32_WndProcHandler(target_window, msg, w, l);
+                const bool keyboard = msg >= WM_KEYFIRST && msg <= WM_KEYLAST;
+                const bool cursor_mode = visible && foreground;
+                if (request_mouse)
+                    request_mouse(cursor_mode);
+                if (!vp_active && foreground && msg == WM_INPUT) {
+                    RAWINPUT packet{};
+                    UINT bytes = sizeof(packet);
+                    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l), RID_INPUT, &packet, &bytes,
+                                        sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
+                        packet.header.dwType == RIM_TYPEMOUSE) {
+                        POINT point{};
+                        GetCursorPos(&point);
+                        ScreenToClient(target_window, &point);
+                        const bool inside = Inside(point);
+                        bool capture = raw_routes.Motion(inside);
+                        const auto flags = packet.data.mouse.usButtonFlags;
+                        for (unsigned i = 0; i < 5; ++i) {
+                            if (flags & (1u << (2 * i)))
+                                capture = raw_routes.Button(i, true, inside);
+                            if (flags & (2u << (2 * i)))
+                                capture = raw_routes.Button(i, false, inside);
+                        }
+                        if (capture) {
+                            ++raw_blocked;
+                            DefWindowProcW(target_window, msg, w, l);
+                            return true;
+                        }
+                        ++raw_sent;
+                    }
+                }
+                if (mouse && foreground) {
+                    POINT point{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
+                    if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL)
+                        ScreenToClient(target_window, &point);
+                    const bool inside = Inside(point);
+                    bool capture = mouse_routes.Motion(inside);
+                    switch (msg) {
+                    case WM_LBUTTONDOWN:
+                    case WM_LBUTTONDBLCLK:
+                        capture = mouse_routes.Button(0, true, inside);
+                        break;
+                    case WM_LBUTTONUP:
+                        capture = mouse_routes.Button(0, false, inside);
+                        break;
+                    case WM_RBUTTONDOWN:
+                    case WM_RBUTTONDBLCLK:
+                        capture = mouse_routes.Button(1, true, inside);
+                        break;
+                    case WM_RBUTTONUP:
+                        capture = mouse_routes.Button(1, false, inside);
+                        break;
+                    case WM_MBUTTONDOWN:
+                    case WM_MBUTTONDBLCLK:
+                        capture = mouse_routes.Button(2, true, inside);
+                        break;
+                    case WM_MBUTTONUP:
+                        capture = mouse_routes.Button(2, false, inside);
+                        break;
+                    case WM_XBUTTONDOWN:
+                    case WM_XBUTTONDBLCLK:
+                        capture = mouse_routes.Button(HIWORD(w) == XBUTTON1 ? 3 : 4, true, inside);
+                        break;
+                    case WM_XBUTTONUP:
+                        capture = mouse_routes.Button(HIWORD(w) == XBUTTON1 ? 3 : 4, false, inside);
+                        break;
+                    }
+                    if (capture)
+                        handled = true;
+                    if (capture)
+                        ++mouse_blocked;
+                    else
+                        ++mouse_sent;
+                    if (msg != WM_MOUSEMOVE) {
+                        last_mouse = msg;
+                        last_mouse_blocked = capture;
+                    }
+                }
+                if (cursor_mode && keyboard && io.WantCaptureKeyboard)
+                    handled = true;
+                if (keyboard && w < 256) {
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+                        if (!(l & (1LL << 30)))
+                            keys[w] = handled ? 2 : 1;
+                    } else if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+                        // Pair Alt/other releases with the receiver of the
+                        // corresponding down, even if focus moved meanwhile.
+                        if (keys[w])
+                            handled = keys[w] == 2;
+                        keys[w] = 0;
+                    }
+                }
+                if (cursor_mode && msg == WM_SYSCOMMAND && (w & 0xfff0) == SC_KEYMENU)
+                    handled = true;
+            } catch (...) {
+            } // never unwind through the game's window proc
+        }
+        if (msg == WM_NCDESTROY) {
+            if (!external_wndproc)
+                RemovePropW(target_window, property);
+            window = nullptr;
+            previous = nullptr;
+        }
+        return handled;
+    }
     static LRESULT CALLBACK Window(HWND window, UINT msg, WPARAM w, LPARAM l) {
         auto* state = static_cast<State*>(GetPropW(window, property));
         if (!state)
@@ -196,144 +346,17 @@ struct Overlay::State {
             original = state->previous;
             // Inactive states remain valid forwarders if another mod has
             // chained above us. Never overwrite that mod's WNDPROC on stop.
-            if (state->imgui && state->window == window && !state->stopped) {
-                ContextScope scope(state->imgui);
-                const bool toggle = (msg == WM_SYSKEYDOWN || msg == WM_KEYDOWN) && w == 'H' && (l & (1LL << 29));
-                if (toggle) {
-                    if (!state->toggle_down)
-                        state->visible = !state->visible;
-                    state->toggle_down = true;
-                    handled = true;
-                }
-                if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && w == 'H')
-                    state->toggle_down = false;
-                try {
-                    auto& io = ImGui::GetIO();
-                    if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !w)) {
-                        state->foreground = false;
-                        state->toggle_down = false;
-                        state->mouse_routes.Reset();
-                        state->raw_routes.Reset();
-                        io.AddFocusEvent(false);
-                    }
-                    if (msg == WM_SETFOCUS || (msg == WM_ACTIVATEAPP && w)) {
-                        state->foreground = true;
-                        io.AddFocusEvent(true);
-                    }
-                    // Continue delivering releases/focus while hidden so a
-                    // captured button never stays stuck on the next opening.
-                    const bool release = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP ||
-                                         msg == WM_XBUTTONUP || msg == WM_KEYUP || msg == WM_SYSKEYUP ||
-                                         msg == WM_KILLFOCUS || msg == WM_SETFOCUS || msg == WM_DESTROY;
-                    if (state->visible || release)
-                        ImGui_ImplWin32_WndProcHandler(window, msg, w, l);
-                    const bool mouse = msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
-                    const bool keyboard = msg >= WM_KEYFIRST && msg <= WM_KEYLAST;
-                    const bool cursor_mode = state->visible && state->foreground;
-                    if (state->request_mouse)
-                        state->request_mouse(cursor_mode);
-                    if (state->foreground && msg == WM_INPUT) {
-                        RAWINPUT packet{};
-                        UINT bytes = sizeof(packet);
-                        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(l), RID_INPUT, &packet, &bytes,
-                                            sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
-                            packet.header.dwType == RIM_TYPEMOUSE) {
-                            POINT point{};
-                            GetCursorPos(&point);
-                            ScreenToClient(window, &point);
-                            const bool inside = state->Inside(point);
-                            bool capture = state->raw_routes.Motion(inside);
-                            const auto flags = packet.data.mouse.usButtonFlags;
-                            for (unsigned i = 0; i < 5; ++i) {
-                                if (flags & (1u << (2 * i)))
-                                    capture = state->raw_routes.Button(i, true, inside);
-                                if (flags & (2u << (2 * i)))
-                                    capture = state->raw_routes.Button(i, false, inside);
-                            }
-                            if (capture) {
-                                ++state->raw_blocked;
-                                return DefWindowProcW(window, msg, w, l);
-                            }
-                            ++state->raw_sent;
-                        }
-                    }
-                    if (mouse && state->foreground) {
-                        POINT point{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
-                        if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL)
-                            ScreenToClient(window, &point);
-                        const bool inside = state->Inside(point);
-                        bool capture = state->mouse_routes.Motion(inside);
-                        switch (msg) {
-                        case WM_LBUTTONDOWN:
-                        case WM_LBUTTONDBLCLK:
-                            capture = state->mouse_routes.Button(0, true, inside);
-                            break;
-                        case WM_LBUTTONUP:
-                            capture = state->mouse_routes.Button(0, false, inside);
-                            break;
-                        case WM_RBUTTONDOWN:
-                        case WM_RBUTTONDBLCLK:
-                            capture = state->mouse_routes.Button(1, true, inside);
-                            break;
-                        case WM_RBUTTONUP:
-                            capture = state->mouse_routes.Button(1, false, inside);
-                            break;
-                        case WM_MBUTTONDOWN:
-                        case WM_MBUTTONDBLCLK:
-                            capture = state->mouse_routes.Button(2, true, inside);
-                            break;
-                        case WM_MBUTTONUP:
-                            capture = state->mouse_routes.Button(2, false, inside);
-                            break;
-                        case WM_XBUTTONDOWN:
-                        case WM_XBUTTONDBLCLK:
-                            capture = state->mouse_routes.Button(HIWORD(w) == XBUTTON1 ? 3 : 4, true, inside);
-                            break;
-                        case WM_XBUTTONUP:
-                            capture = state->mouse_routes.Button(HIWORD(w) == XBUTTON1 ? 3 : 4, false, inside);
-                            break;
-                        }
-                        if (capture)
-                            handled = true;
-                        if (capture)
-                            ++state->mouse_blocked;
-                        else
-                            ++state->mouse_sent;
-                        if (msg != WM_MOUSEMOVE) {
-                            state->last_mouse = msg;
-                            state->last_mouse_blocked = capture;
-                        }
-                    }
-                    if (cursor_mode && keyboard && io.WantCaptureKeyboard)
-                        handled = true;
-                    if (keyboard && w < 256) {
-                        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
-                            if (!(l & (1LL << 30)))
-                                state->keys[w] = handled ? 2 : 1;
-                        } else if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
-                            // Pair Alt/other releases with the receiver of the
-                            // corresponding down, even if focus moved meanwhile.
-                            if (state->keys[w])
-                                handled = state->keys[w] == 2;
-                            state->keys[w] = 0;
-                        }
-                    }
-                    if (cursor_mode && msg == WM_SYSCOMMAND && (w & 0xfff0) == SC_KEYMENU)
-                        handled = true;
-                } catch (...) {
-                } // never unwind through the game's window proc
-            }
-            if (msg == WM_NCDESTROY) {
-                RemovePropW(window, property);
-                state->window = nullptr;
-                state->previous = nullptr;
-            }
+            handled = state->ProcessMessageLocked(window, msg, w, l);
         }
         if (handled)
             return 0;
         return original ? CallWindowProcW(original, window, msg, w, l) : DefWindowProcW(window, msg, w, l);
     }
     void Release() {
+        if (vp_hooks.update_layout)
+            vp_hooks.update_layout(false, 0.0f, 0.0f, nullptr, 0, false);
+        vp_was_active = false;
+        vp_held_mask = 0;
         if (request_mouse)
             request_mouse(false);
         // Keep a pass-through input forwarder until WM_NCDESTROY. Restoring a
@@ -387,20 +410,24 @@ struct Overlay::State {
         if (!(dx11 = ImGui_ImplDX11_Init(device.Get(), context.Get())))
             throw std::runtime_error("D3D UI initialization failed");
         if (!window) {
-            if (GetPropW(target, property))
-                throw std::runtime_error("UI input owner already exists");
-            window = target;
-            if (!SetPropW(target, property, this)) {
-                window = nullptr;
-                throw std::runtime_error("UI input property failed");
-            }
-            SetLastError(0);
-            previous =
-                reinterpret_cast<WNDPROC>(SetWindowLongPtrW(target, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Window)));
-            if (!previous && GetLastError()) {
-                RemovePropW(target, property);
-                window = nullptr;
-                throw std::runtime_error("UI input attachment failed");
+            if (external_wndproc) {
+                window = target;
+            } else {
+                if (GetPropW(target, property))
+                    throw std::runtime_error("UI input owner already exists");
+                window = target;
+                if (!SetPropW(target, property, this)) {
+                    window = nullptr;
+                    throw std::runtime_error("UI input property failed");
+                }
+                SetLastError(0);
+                previous =
+                    reinterpret_cast<WNDPROC>(SetWindowLongPtrW(target, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Window)));
+                if (!previous && GetLastError()) {
+                    RemovePropW(target, property);
+                    window = nullptr;
+                    throw std::runtime_error("UI input attachment failed");
+                }
             }
         }
     }
@@ -546,11 +573,73 @@ void Overlay::Draw(IDXGISwapChain* chain, ApplicationService& application, std::
         s.request_mouse(s.visible && foreground);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        if (s.vp_hooks.consume) {
+            Overlay::VirtualPointerInput vp{};
+            if (s.vp_hooks.consume(vp)) {
+                auto& io = ImGui::GetIO();
+                if (vp.active) {
+                    if (!s.vp_was_active) {
+                        io.AddFocusEvent(true);
+                        s.vp_was_active = true;
+                    }
+                    if (vp.is_owner)
+                        io.AddMousePosEvent(vp.client_x, vp.client_y);
+                    else
+                        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                    for (std::uint32_t i = 0; i < vp.event_count && i < 16u; ++i) {
+                        const auto& ev = vp.events[i];
+                        if (ev.button < 2u) {
+                            io.AddMouseButtonEvent(ev.button, ev.down != 0u);
+                            if (ev.down)
+                                s.vp_held_mask |= (1u << ev.button);
+                            else
+                                s.vp_held_mask &= ~(1u << ev.button);
+                        }
+                    }
+                    if (vp.is_owner && vp.scroll_delta != 0)
+                        io.AddMouseWheelEvent(0.0f, static_cast<float>(vp.scroll_delta));
+                } else if (s.vp_was_active) {
+                    for (std::uint32_t i = 0; i < vp.event_count && i < 16u; ++i) {
+                        const auto& ev = vp.events[i];
+                        if (ev.button < 2u)
+                            io.AddMouseButtonEvent(ev.button, ev.down != 0u);
+                    }
+                    for (int b = 0; b < 2; ++b) {
+                        if (s.vp_held_mask & (1u << b))
+                            io.AddMouseButtonEvent(b, false);
+                    }
+                    s.vp_held_mask = 0;
+                    s.vp_was_active = false;
+                    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                    io.AddFocusEvent(foreground);
+                }
+            }
+        }
         ImGui::NewFrame();
         if (!snapshot.closing)
             s.DrawInteractionLabels(snapshot);
         if (s.visible && !snapshot.closing)
             s.menu.Draw(application, snapshot);
+        if (s.vp_hooks.update_layout) {
+            if (s.visible && !snapshot.closing) {
+                std::vector<Overlay::VirtualPointerRect> rects;
+                if (ImGuiContext* g = ImGui::GetCurrentContext()) {
+                    for (ImGuiWindow* w : g->Windows) {
+                        if (!w || !w->WasActive || w->Hidden || (w->Flags & ImGuiWindowFlags_NoInputs))
+                            continue;
+                        constexpr float kPad = 6.0f;
+                        rects.push_back({w->Pos.x - kPad, w->Pos.y - kPad, w->Pos.x + w->Size.x + kPad,
+                                         w->Pos.y + w->Size.y + kPad});
+                    }
+                    const bool active_drag = (g->ActiveId != 0 || g->MovingWindow != nullptr);
+                    const auto& io = ImGui::GetIO();
+                    s.vp_hooks.update_layout(!rects.empty(), io.DisplaySize.x, io.DisplaySize.y,
+                                             rects.empty() ? nullptr : rects.data(), rects.size(), active_drag);
+                }
+            } else {
+                s.vp_hooks.update_layout(false, 0.0f, 0.0f, nullptr, 0, false);
+            }
+        }
         ImGui::Render();
         if (!ImGui::GetDrawData()->CmdListsCount)
             return;
@@ -578,6 +667,20 @@ void Overlay::Stop() {
     s.Release();
     s.application = nullptr;
     s.request_mouse = {};
+}
+void Overlay::SetExternalWndProcMode(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(state_->mutex);
+    state_->external_wndproc = enabled;
+}
+void Overlay::SetVirtualPointerHooks(VirtualPointerHooks hooks) {
+    std::lock_guard<std::recursive_mutex> lock(state_->mutex);
+    state_->vp_hooks = std::move(hooks);
+}
+bool Overlay::HandleExternalWndProc(void* hwnd, std::uint32_t msg, std::uintptr_t wparam, std::intptr_t lparam) {
+    auto& s = *state_;
+    std::lock_guard<std::recursive_mutex> lock(s.mutex);
+    return s.ProcessMessageLocked(static_cast<HWND>(hwnd), static_cast<UINT>(msg), static_cast<WPARAM>(wparam),
+                                  static_cast<LPARAM>(lparam));
 }
 std::string Overlay::Error() const {
     std::lock_guard<std::recursive_mutex> lock(state_->mutex);

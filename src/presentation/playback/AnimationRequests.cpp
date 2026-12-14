@@ -345,8 +345,6 @@ void AnimationRequests::Service(const api::WorldFrame& frame, bool ready, api::M
                     const auto style = resources.Component(api::AnimationComponent::FreeStyle, objects);
                     if (!Live(entry))
                         continue;
-                    if (!style.call.returned || !style.object)
-                        throw std::runtime_error("animation FreeStyle unavailable");
                     const auto final_model =
                         engine_.Models().Read(static_cast<api::CharacterModelComponent*>(component.object));
                     if (!Live(entry))
@@ -354,8 +352,14 @@ void AnimationRequests::Service(const api::WorldFrame& frame, bool ready, api::M
                     if (!final_model.animator.read.returned || !final_model.changing.read.returned ||
                         final_model.changing.value || final_model.animator.value != entry->animator)
                         continue;
-                    call = control.PlayFreeStyleState(style.object, entry->hash, entry->command.transition,
-                                                      entry->command.normalized_start);
+                    if (style.call.returned && style.object)
+                        call = control.PlayFreeStyleState(style.object, entry->hash, entry->command.transition,
+                                                          entry->command.normalized_start);
+                    else if (entry->command.transition > 0 && control.HasCrossFade())
+                        call = control.CrossFade(entry->animator, entry->hash, entry->command.transition, 0,
+                                                 entry->command.normalized_start);
+                    else
+                        call = control.PlayAnimator(entry->animator, entry->hash, 0, entry->command.normalized_start);
                 } else if (entry->command.transition > 0)
                     call = control.CrossFade(entry->animator, entry->hash, entry->command.transition,
                                              entry->command.layer, entry->command.normalized_start);

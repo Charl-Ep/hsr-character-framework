@@ -1,6 +1,8 @@
 #include <hksr/framework/assets/MeshAssets.hpp>
+#include <hksr/framework/assets/PackageArchive.hpp>
 #include "RelativePath.hpp"
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <set>
@@ -65,6 +67,17 @@ template <class T> std::vector<T> Read(const std::filesystem::path& file, std::s
         throw std::runtime_error("mesh channel read: " + file.u8string());
     return output;
 }
+template <class T>
+std::vector<T> ReadArchive(const PackageArchive& archive, const std::string& rel_path, std::size_t count) {
+    const auto expected = count * sizeof(T);
+    const auto raw = archive.ReadBytes(rel_path);
+    if (raw.size() != expected)
+        throw std::runtime_error("mesh channel byte length mismatch: " + rel_path);
+    std::vector<T> output(count);
+    if (expected)
+        std::memcpy(output.data(), raw.data(), expected);
+    return output;
+}
 } // namespace
 MeshData LoadMeshData(const std::filesystem::path& asset_root, const MeshDescription& mesh) {
     static_assert(sizeof(BoneWeights) == 32 && sizeof(float) == 4);
@@ -83,6 +96,26 @@ MeshData LoadMeshData(const std::filesystem::path& asset_root, const MeshDescrip
     out.bone_weights = Read<BoneWeights>(root / "bone-weights.buf", mesh.vertex_count);
     out.indices = Read<std::uint16_t>(root / "indices.buf", mesh.index_count);
     out.bindposes = Read<std::array<float, 16>>(root / "bindposes.buf", mesh.bone_paths.size());
+    ValidateMeshData(mesh, out);
+    return out;
+}
+MeshData LoadMeshData(const PackageArchive& archive, const std::string& asset_directory, const MeshDescription& mesh) {
+    static_assert(sizeof(BoneWeights) == 32 && sizeof(float) == 4);
+    detail::RelativePath(asset_directory);
+    detail::RelativePath(mesh.directory);
+    Need(mesh.vertex_count && mesh.index_count && !mesh.bone_paths.empty(), "empty mesh input");
+    const std::string base = asset_directory + "/" + mesh.directory + "/";
+    MeshData out;
+    out.positions = ReadArchive<std::array<float, 3>>(archive, base + "position.buf", mesh.vertex_count);
+    out.normals = ReadArchive<std::array<float, 3>>(archive, base + "normal.buf", mesh.vertex_count);
+    out.tangents = ReadArchive<std::array<float, 4>>(archive, base + "tangent.buf", mesh.vertex_count);
+    out.colors = ReadArchive<std::array<std::uint8_t, 4>>(archive, base + "color.buf", mesh.vertex_count);
+    out.uv0 = ReadArchive<std::array<float, 2>>(archive, base + "uv0.buf", mesh.vertex_count);
+    if (mesh.uv1)
+        out.uv1 = ReadArchive<std::array<float, 2>>(archive, base + "uv1.buf", mesh.vertex_count);
+    out.bone_weights = ReadArchive<BoneWeights>(archive, base + "bone-weights.buf", mesh.vertex_count);
+    out.indices = ReadArchive<std::uint16_t>(archive, base + "indices.buf", mesh.index_count);
+    out.bindposes = ReadArchive<std::array<float, 16>>(archive, base + "bindposes.buf", mesh.bone_paths.size());
     ValidateMeshData(mesh, out);
     return out;
 }

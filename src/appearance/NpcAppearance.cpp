@@ -153,7 +153,7 @@ void NpcAppearance::Service(const api::WorldFrame& frame, AppearanceServices ser
             active_ = std::make_unique<AppearanceModel>(services_, expression_);
             ++status_.incarnations;
             active_->Prepare(services.assets, services.scene, services.visuals, services.config, source_, root_,
-                             payload_.get(), services.local_bundles);
+                             payload_.get(), services.local_bundles, services.art_assembly);
             if (active_->Status().prepared) {
                 // The factory's actual resource path is still available before
                 // Supply. Use the authored asset, not live IK target state.

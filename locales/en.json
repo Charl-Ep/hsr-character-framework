@@ -19,7 +19,7 @@
     "EnhancedVariant": "Enhanced",
     "SkinAppearance": "Skin",
     "DefaultAppearance": "Default",
-    "Outfit": "Outfit",
+    "PackageSettings": "Package settings",
     "VisualSettings": "Settings",
     "HitResponseSetting": "Hit response",
     "TechnicalInputs": "Developer conditions",
@@ -285,7 +285,14 @@
     "FollowCustomOffset": "Custom Offset",
     "FormationFreeHint": "Free mode follows individually using each character's own distances and optional offset. Select a preset or create a custom formation on the left.",
     "RecentPackages": "Saved external packages",
-    "NoRecentPackages": "Successfully loaded package paths will be saved here automatically."
+    "NoRecentPackages": "Successfully loaded package paths will be saved here automatically.",
+    "OfficialMonster": "Battle enemy",
+    "MonsterRankAll": "All",
+    "MonsterRankBoss": "Boss",
+    "MonsterRankBigBoss": "Weekly Boss",
+    "MonsterRankLittleBoss": "Boss",
+    "MonsterRankElite": "Elite",
+    "MonsterRankRegular": "Regular"
   },
   "source_names": {}
 }

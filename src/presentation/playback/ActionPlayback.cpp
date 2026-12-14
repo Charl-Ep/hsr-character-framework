@@ -30,7 +30,7 @@ ActionPlayback::ActionPlayback(api::EntityToken owner, api::GameWorld* world,
     if (!owner.entity || !owner.generation || !world)
         throw std::invalid_argument("action playback requires its owned entity epoch");
     voice_player_ = std::make_unique<detail::ActorVoicePlayer>(api::EntityOrigin{owner_, world_}, [this] {
-        return presentation_enabled_ && !status_.closing && !status_.closed && !Ended();
+        return !status_.closing && !status_.closed && !Ended();
     });
     hit_requests_.ConfigureReturn([this](bool body, const api::WorldFrame& frame, api::ManagedObjects& objects) {
         return ResolveHitReturn(body, frame, objects);
@@ -414,10 +414,9 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                 ReleaseReady(model.animator.value);
             } else {
                 const auto style = resources_.Component(api::AnimationComponent::FreeStyle, objects);
-                if (!style.call.returned || !style.object)
-                    throw std::runtime_error("ready FreeStyle unavailable");
+                void* style_obj = (style.call.returned && style.object) ? style.object : nullptr;
                 if (!Ended())
-                    TickReady(model.animator.value, style.object, frame, objects);
+                    TickReady(model.animator.value, style_obj, frame, objects);
             }
         } catch (const std::exception& e) {
             CancelPose(e.what());
@@ -448,10 +447,9 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                 status_.visual_note = "receiver visual source ended during body hit";
             } else {
                 const auto style = resources_.Component(api::AnimationComponent::FreeStyle, objects);
-                if (!style.call.returned || !style.object)
-                    throw std::runtime_error("visual FreeStyle unavailable");
+                void* style_obj = (style.call.returned && style.object) ? style.object : nullptr;
                 if (!Ended())
-                    TickVisual(model.animator.value, style.object, frame, objects);
+                    TickVisual(model.animator.value, style_obj, frame, objects);
             }
         } catch (const std::exception& e) {
             CancelPose(e.what());
@@ -575,9 +573,10 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                     void* style = nullptr;
                     if (!state && !independent) {
                         const auto component = resources_.Component(api::AnimationComponent::FreeStyle, objects);
-                        if (!component.call.returned || !component.object)
+                        if (component.call.returned && component.object)
+                            style = component.object;
+                        else if (npc)
                             throw std::runtime_error("own FreeStyle executor unavailable");
-                        style = component.object;
                     }
                     // A read can enter managed code; don't write after a
                     // synchronous disposal notification from that code.
@@ -669,8 +668,9 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
                                                                                  state->layer, state->normalized_time);
                                     }
                                     else
-                                        receipt.call = actions_.PlayFreeStyleState(
-                                            style, receipt.hash.value, free_state->normalized_transition_duration,
+                                        receipt.call = PlayBodyState(
+                                            animator, style, receipt.hash.value,
+                                            free_state->normalized_transition_duration,
                                             free_state->normalized_start);
                                     receipt.outcome =
                                         receipt.call.returned ? ActionOutcome::Returned : ActionOutcome::CallFailed;
@@ -743,6 +743,13 @@ void ActionPlayback::Service(const api::WorldFrame& frame, bool ready, api::Mana
     status_.last = std::move(receipt);
     status_.pending = pending_.has_value();
     resources_.Drain();
+}
+api::CallResult ActionPlayback::PlayBodyState(void* animator, void* style, int hash, float transition, float start) {
+    if (style)
+        return actions_.PlayFreeStyleState(style, hash, transition, start);
+    if (transition > 0.f && actions_.HasCrossFade())
+        return actions_.CrossFade(animator, hash, transition, 0, start);
+    return actions_.PlayAnimator(animator, hash, 0, start);
 }
 bool ActionPlayback::Close(const api::WorldFrame& frame) {
     status_.closing = true;

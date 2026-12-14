@@ -26,17 +26,19 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
     const auto data = Json::parse(text.begin(), text.end());
     Need(data.at("format") == "hksr.character-package", "character package format");
     const auto schema = data.at("schema");
-    Need(schema == 1 || schema == 2, "unsupported package schema");
-    Need(schema == 2 || !data.contains("action_packages"),
-         "action_packages requires character package schema 2");
-    Need(schema == 2 || !data.contains("actions_file"),
-         "actions_file requires character package schema 2");
-    if (schema == 2)
+    Need(schema == 1 || schema == 2 || schema == 3, "unsupported package schema");
+    const bool modern = (schema == 2 || schema == 3);
+    const bool schema3 = (schema == 3);
+    Need(modern || !data.contains("action_packages"),
+         "action_packages requires character package schema 2 or 3");
+    Need(modern || !data.contains("actions_file"),
+         "actions_file requires character package schema 2 or 3");
+    if (modern)
         for (auto it = data.begin(); it != data.end(); ++it)
             Need(it.key() == "format" || it.key() == "schema" || it.key() == "id" ||
                      it.key() == "display_name" || it.key() == "source" || it.key() == "action_packages" ||
                      it.key() == "actions_file" || it.key() == "presentation" || it.key() == "local_interaction",
-                 "unknown character package schema 2 field");
+                 "unknown character package field");
     CharacterPackage out;
     out.id = Text(data, "id");
     out.display_name = Text(data, "display_name");
@@ -56,15 +58,22 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
         detail::RelativePath(out.actions_file);
     }
     const auto &source = data.at("source");
-    if (schema == 2)
+    if (modern)
         for (auto it = source.begin(); it != source.end(); ++it)
             Need(it.key() == "kind" || it.key() == "npc_id" || it.key() == "appearance" || it.key() == "freestyle" ||
                      it.key() == "archetype" || it.key() == "carrier" || it.key() == "controller",
-                 "unknown schema 2 source field");
+                 "unknown source field");
     const auto kind = Text(source, "kind");
     Need(kind == "official" || kind == "external", "unsupported source kind");
     out.source = kind == "official" ? SourceKind::Official : SourceKind::External;
-    if (source.contains("freestyle")) {
+    if (schema3) {
+        Need(out.source == SourceKind::External, "schema 3 is for independent external character packages");
+        Need(!source.contains("npc_id") && !source.contains("freestyle"),
+             "schema 3 external packages cannot reference npc_id or freestyle");
+        Need(source.contains("archetype"), "schema 3 external package requires source.archetype");
+        out.direct_visual = DirectVisualSource{};
+        out.carrier = CarrierKind::Exploration;
+    } else if (source.contains("freestyle")) {
         Need(schema == 2 && out.source == SourceKind::External, "independent FreeStyle source requires external schema 2");
         Need(!source.contains("npc_id"), "freestyle and npc_id are mutually exclusive");
         const auto& style = source.at("freestyle");
@@ -82,7 +91,7 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
         out.carrier = CarrierKind::Inherited;
     }
     if (source.contains("carrier")) {
-        Need(schema == 2 && out.source == SourceKind::External, "carrier requires external schema 2");
+        Need(modern && out.source == SourceKind::External, "carrier requires external schema 2 or 3");
         const auto carrier_name = Text(source, "carrier");
         if (carrier_name == "exploration") {
             Need(!source.contains("npc_id") && !source.contains("freestyle"),
@@ -91,6 +100,7 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
             if (!out.direct_visual)
                 out.direct_visual = DirectVisualSource{};
         } else if (carrier_name == "direct_visual") {
+            Need(!schema3, "schema 3 requires exploration carrier");
             Need(!source.contains("npc_id"), "direct_visual carrier cannot combine with npc_id");
             out.carrier = CarrierKind::DirectVisual;
             if (!out.direct_visual)
@@ -100,14 +110,14 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
         }
     }
     if (source.contains("archetype")) {
-        Need(schema == 2 && out.carrier == CarrierKind::Exploration,
+        Need(modern && out.carrier == CarrierKind::Exploration,
              "archetype requires an external exploration carrier");
         const auto parsed = api::ParseExplorationArchetype(Text(source, "archetype"));
         Need(parsed.has_value(), "unsupported exploration carrier archetype");
         out.archetype = *parsed;
     }
     if (source.contains("controller")) {
-        Need(schema == 2 && out.carrier == CarrierKind::Exploration,
+        Need(modern && out.carrier == CarrierKind::Exploration,
              "controller requires an external exploration carrier");
         const auto& ctrl = source.at("controller");
         Need(ctrl.is_object(), "source.controller must be an object");
@@ -165,7 +175,7 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
         out.controller = std::move(parsed_ctrl);
     }
     if (data.contains("presentation")) {
-        Need(schema == 2, "presentation requires character package schema 2");
+        Need(modern, "presentation requires character package schema 2 or 3");
         const auto &presentation = data.at("presentation");
         Need(presentation.is_object(), "presentation must be an object");
         for (auto it = presentation.begin(); it != presentation.end(); ++it)
@@ -215,7 +225,7 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
              "expression profile needs private appearance inputs");
     }
     if (data.contains("local_interaction")) {
-        Need(schema == 2 && out.direct_visual.has_value(), "local interaction requires an independent external actor");
+        Need(modern && out.direct_visual.has_value(), "local interaction requires an independent external actor");
         out.local_interaction =
             std::make_shared<const LocalInteraction>(ParseLocalInteraction(data.at("local_interaction").dump()));
     }
@@ -227,6 +237,46 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
         return out;
     }
     const auto &input = source.at("appearance");
+    Appearance appearance;
+    if (schema3) {
+        for (auto it = input.begin(); it != input.end(); ++it)
+            Need(it.key() == "asset_directory" || it.key() == "skeleton" || it.key() == "components" ||
+                     it.key() == "avatar_bundle" || it.key() == "avatar_asset" || it.key() == "body_collider",
+                 "unknown schema 3 appearance field (template_prefab/art/visual_root are removed in schema 3)");
+        appearance.independent_art = true;
+        appearance.visual_root = AppearanceRoot::Prefab;
+        appearance.shapes = ShapeData::None;
+        appearance.asset_directory = Text(input, "asset_directory");
+        detail::RelativePath(appearance.asset_directory);
+        appearance.skeleton_file = input.contains("skeleton") ? Text(input, "skeleton") : std::string("skeleton.json");
+        detail::RelativePath(appearance.skeleton_file);
+        if (input.contains("components")) {
+            appearance.components_file = Text(input, "components");
+            detail::RelativePath(appearance.components_file);
+        }
+        if (input.contains("avatar_bundle")) {
+            appearance.avatar_bundle = Text(input, "avatar_bundle");
+            detail::RelativePath(appearance.avatar_bundle);
+            if (input.contains("avatar_asset"))
+                appearance.avatar_asset = Text(input, "avatar_asset");
+        } else {
+            Need(!input.contains("avatar_asset"), "avatar_asset requires avatar_bundle");
+        }
+        if (input.contains("body_collider")) {
+            const auto& collider = input.at("body_collider");
+            const auto& c = collider.at("center");
+            Need(c.is_array() && c.size() == 3, "body_collider center requires three coordinates");
+            api::VisualActorCapsule shape{{c.at(0).get<float>(), c.at(1).get<float>(), c.at(2).get<float>()},
+                                          collider.at("radius").get<float>(), collider.at("height").get<float>()};
+            Need(std::isfinite(shape.center.x) && std::isfinite(shape.center.y) && std::isfinite(shape.center.z) &&
+                     std::isfinite(shape.radius) && std::isfinite(shape.height) && shape.radius > 0 &&
+                     shape.height >= 2 * shape.radius,
+                 "invalid body_collider dimensions");
+            appearance.body_collider = shape;
+        }
+        out.appearance = std::move(appearance);
+        return out;
+    }
     if (schema == 2)
         for (auto it = input.begin(); it != input.end(); ++it)
             Need(it.key() == "template_prefab" || it.key() == "character_config" ||
@@ -234,7 +284,6 @@ CharacterPackage ParseCharacterPackage(std::string_view text) {
                      it.key() == "blendshape" || it.key() == "visual_root" || it.key() == "body_collider" ||
                      it.key() == "art",
                  "unknown schema 2 appearance field");
-    Appearance appearance;
     if (input.contains("art")) {
         Need(out.direct_visual && !input.contains("template_prefab"), "local Art requires an independent source");
         const auto& art = input.at("art");

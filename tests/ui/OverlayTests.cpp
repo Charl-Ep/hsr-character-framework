@@ -297,7 +297,7 @@ int main() {
         auto name_rows = std::make_shared<hksr::api::CharacterCatalog>();
         name_rows->npcs.rows.push_back({1, "NPC", "Model", "눈 เบ ไทย Дạ"});
         auto name_catalog = std::make_shared<hksr::framework::CatalogSnapshot>();
-        name_catalog->text_language = "ko";
+        name_catalog->text_language = "pl";
         name_catalog->rows = std::move(name_rows);
         hksr::framework::ApplicationSnapshot names;
         names.catalog = name_catalog;
@@ -315,6 +315,12 @@ int main() {
         if (!menu.Error().empty())
             throw std::runtime_error(menu.Error());
         Check(menu.InputState().find("ui_language=en") != std::string::npos);
+        name_catalog = std::make_shared<hksr::framework::CatalogSnapshot>(*name_catalog);
+        name_catalog->text_language = "ko";
+        names.catalog = name_catalog;
+        application.Publish(names);
+        menu.Draw(chain.Get(), application, request_mouse);
+        Check(menu.Error().empty() && menu.InputState().find("ui_language=ko") != std::string::npos);
         name_catalog = std::make_shared<hksr::framework::CatalogSnapshot>(*name_catalog);
         name_catalog->text_language = "zh-CN";
         names.catalog = name_catalog;

@@ -11,7 +11,7 @@
     "EnhancedVariant": {"parameters": {}},
     "SkinAppearance": {"parameters": {}},
     "DefaultAppearance": {"parameters": {}},
-    "Outfit": {"parameters": {}},
+    "PackageSettings": {"parameters": {}},
     "VisualSettings": {"parameters": {}},
     "HitResponseSetting": {"parameters": {}},
     "TechnicalInputs": {"parameters": {}},
@@ -644,6 +644,13 @@
     "FollowCustomOffset": {"parameters": {}},
     "FormationFreeHint": {"parameters": {}},
     "RecentPackages": {"parameters": {}},
-    "NoRecentPackages": {"parameters": {}}
+    "NoRecentPackages": {"parameters": {}},
+    "OfficialMonster": {"parameters": {}},
+    "MonsterRankAll": {"parameters": {}},
+    "MonsterRankBoss": {"parameters": {}},
+    "MonsterRankBigBoss": {"parameters": {}},
+    "MonsterRankLittleBoss": {"parameters": {}},
+    "MonsterRankElite": {"parameters": {}},
+    "MonsterRankRegular": {"parameters": {}}
   }
 }

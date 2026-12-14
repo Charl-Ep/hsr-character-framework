@@ -61,6 +61,9 @@ void CatalogBrowser::BeginNameRefresh(const std::string& language) {
     if (work.skins)
         for (const auto& row : work.skins->rows)
             enqueue(api::CharacterNameKind::Skin, row.skin_id);
+    for (const auto& row : work.rows->monsters.rows)
+        if (row.atlas_sort > 0)
+            enqueue(api::CharacterNameKind::Monster, row.id);
     name_refresh_ = std::move(work);
 }
 bool CatalogBrowser::AdvanceNameRefresh() {
@@ -103,6 +106,11 @@ bool CatalogBrowser::AdvanceNameRefresh() {
         case api::CharacterNameKind::Skin:
             for (auto& row : work.skins->rows)
                 if (row.skin_id == id)
+                    assign(row.name, names.name, "name");
+            break;
+        case api::CharacterNameKind::Monster:
+            for (auto& row : work.rows->monsters.rows)
+                if (row.id == id)
                     assign(row.name, names.name, "name");
             break;
         }

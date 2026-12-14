@@ -5,9 +5,13 @@ set(HKSR_CONTENT_SOURCES
     src/assets/MaterialAssets.cpp
     src/assets/MeshAssets.cpp
     src/assets/ModelPayload.cpp
+    src/assets/PackageArchive.cpp
+    src/assets/PoseDrivers.cpp
     src/assets/CharacterPackageInputs.cpp
     src/assets/LocatedPackageInputs.cpp
+    src/serialization/ArchetypeDefaultsCodec.cpp
     src/serialization/ExpressionProfileInputCodec.cpp
+    src/serialization/PoseDriversCodec.cpp
 
     # src/serialization
     src/serialization/AssetManifestCodec.cpp
@@ -179,6 +183,7 @@ set(HKSR_RUNTIME_SOURCES
     src/serialization/ExternalPackageHistoryCodec.cpp
     src/serialization/FollowFormationCodec.cpp
     src/serialization/HitEffectsCodec.cpp
+    src/serialization/LegacyLayoutAdapter.cpp
     src/serialization/SceneLayoutCodec.cpp
 )
 

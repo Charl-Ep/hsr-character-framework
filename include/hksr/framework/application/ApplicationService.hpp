@@ -33,10 +33,10 @@ struct SelectCharacterExpression {
     std::uint64_t id;
     ExpressionSelection selection;
 };
-struct SetCharacterModelPartVisible {
+struct SetCharacterPackageSetting {
     std::uint64_t id, creation;
-    std::string renderer;
-    bool visible;
+    std::string setting_id;
+    PackageSettingValue value;
 };
 struct LocalInteractionChoice {
     std::uint64_t id, creation, revision;
@@ -166,7 +166,7 @@ using CharacterCommand =
                  SelectCatalogAction, ObserveCharacter, DeleteCharacter, IdleCharacter, LayoutCommand,
                  ControlCharacterTask, SetCameraPresentations, PublishTaskCatalogs, SetCharacterPlaybackRate,
                  PublishNpcActionPackages, SelectCharacterExpression, LocalInteractionChoice,
-                 SetCharacterModelPartVisible>;
+                 SetCharacterPackageSetting>;
 struct CommandReply {
     std::uint64_t serial = 0, character = 0;
     bool accepted = false;

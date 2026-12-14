@@ -180,7 +180,8 @@ std::vector<CharacterTaskEntry> CharacterTasks(const ApplicationSnapshot& snapsh
                     return reference.source.kind == api::ActionConfigKind::AnimationEvent && !reference.task;
                 });
             entry.diagnostic =
-                proposal.domain == ActionDomain::Battle && (composed.count(proposal.state) != 0 || event_only);
+                proposal.domain == ActionDomain::Battle &&
+                (composed.count(proposal.state) != 0 || (actor->tasks && event_only));
             for (const auto& reference : proposal.references)
                 entry.sources.push_back({reference.source.path, reference.field});
             reading(entry);

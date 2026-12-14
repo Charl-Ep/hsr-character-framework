@@ -376,4 +376,64 @@ void TestSourceCatalog() {
         expr_prep.Advance();
         Check(!expr_prep.Take().summary.expression_profile && expression_reads == 2);
     }
+    {
+        // Trailblazer official NPCs resolve their dynamic-outfit Avatar ID from the official Player table
+        // without hardcoding numeric IDs, while non-Trailblazer lookalikes and ambiguous entries stay 0.
+        api::CharacterCatalog tb;
+        tb.npcs.enumerated = tb.players.enumerated = tb.avatars.enumerated = true;
+        tb.players.rows = {
+            {8001, 8001, 0, 0, "Config/ConfigCharacter/LocalPlayer/LocalPlayer_PlayerBoy_00_Config.json",
+             "Characters/CharacterPrefabs/Player/PlayerBoy_00/Player_Lad_PlayerBoy_00.prefab"},
+            {8002, 8002, 0, 0, "Config/ConfigCharacter/LocalPlayer/LocalPlayer_PlayerGirl_00_Config.json",
+             "Characters/CharacterPrefabs/Player/PlayerGirl_00/Player_Miss_PlayerGirl_00.prefab"},
+            {8010, 8010, 0, 0, "Config/ConfigCharacter/LocalPlayer/LocalPlayer_PlayerGirl_40_Config.json",
+             "Characters/CharacterPrefabs/Player/PlayerGirl_40/Player_Miss_PlayerGirl_40.prefab"},
+            {8901, 8001, 0, 0,
+             "Config/ConfigCharacter/Activity/LocalPlayer/LocalPlayer_AetherDivide_PlayerBoy_00_Config.json",
+             "Characters/CharacterPrefabs/Activity/Player/PlayerBoy_00/Player_AetherDivide_Lad_PlayerBoy_00.prefab"},
+        };
+        const api::NpcCatalogRow npc1990{1990, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Player_Config.json",
+                                         "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Lad_PlayerBoy_00_Entity.json"};
+        const api::NpcCatalogRow npc1991{1991, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_PlayerBoy_00_Config.json",
+                                         "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Lad_PlayerBoy_00_Entity.json"};
+        const api::NpcCatalogRow npc1992{1992, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_PlayerGirl_00_Config.json",
+                                         "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Miss_PlayerGirl_00_Entity.json"};
+        const api::NpcCatalogRow npc_path{1999, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_PlayerGirl_40_Config.json",
+                                          "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Miss_PlayerGirl_40_Entity.json"};
+        const api::NpcCatalogRow npc_mar7{1993, "Config/ConfigCharacter/NPC/Avatar/NPC_Avatar_Mar_7th_01_Config.json",
+                                          "Config/ConfigEntity/NPC/Avatar/NPC_Avatar_Maid_Mar_7th_01_Entity.json"};
+        const api::NpcCatalogRow npc_bird{3140,
+                                          "Config/ConfigCharacter/NPC/Special/NPC_Special_OrigamiBird_00_Player_Config.json",
+                                          "Config/ConfigEntity/NPC/Special/NPC_Special_OrigamiBird_00_Entity.json"};
+        const api::NpcCatalogRow npc_mem{4002,
+                                         "Config/ConfigCharacter/NPC/Servant/NPC_Servant_PlayerBoyServant_30_Config.json",
+                                         "Config/ConfigEntity/NPC/Servant/NPC_Servant_PlayerBoyServant_30_Entity.json"};
+        tb.npcs.rows = {npc1990, npc1991, npc1992, npc_path, npc_mar7, npc_bird, npc_mem};
+
+        SourceCatalog tb_catalog(tb);
+        Check(tb_catalog.ResolveNpcPackage(npc1990).avatar_id == 8001);
+        Check(tb_catalog.ResolveNpcPackage(npc1991).avatar_id == 8001);
+        Check(tb_catalog.ResolveNpcPackage(npc1992).avatar_id == 8002);
+        Check(tb_catalog.ResolveNpcPackage(npc_path).avatar_id == 8010);
+        Check(tb_catalog.ResolveNpcPackage(npc_mar7).avatar_id == 0);
+        Check(tb_catalog.ResolveNpcPackage(npc_bird).avatar_id == 0);
+        Check(tb_catalog.ResolveNpcPackage(npc_mem).avatar_id == 0);
+
+        // SourcePreparation::Package also resolves Trailblazer official NPC packages without triggering battle lookup.
+        SourcePreparation tb_prep(tb, {[](const std::string&) -> api::PresentationConfigInput {
+                                      throw std::runtime_error("official NPC must not query battle presentation");
+                                  }});
+        tb_prep.Package(SourceCatalog::NpcPackage(npc1992));
+        tb_prep.Advance();
+        const auto prepared_1992 = tb_prep.Take();
+        Check(prepared_1992.summary.finished && prepared_1992.summary.character &&
+              prepared_1992.summary.character->npc_id == 1992 && prepared_1992.summary.character->avatar_id == 8002 &&
+              !prepared_1992.summary.character->appearance && !prepared_1992.summary.presentation);
+
+        // Ambiguous official Player matches never guess an Avatar ID.
+        tb.players.rows.push_back({8999, 8999, 0, 0,
+                                   "Config/ConfigCharacter/LocalPlayer/LocalPlayer_PlayerBoy_00_Config.json",
+                                   "Characters/CharacterPrefabs/Player/PlayerBoy_00/Player_Lad_PlayerBoy_00.prefab"});
+        Check(SourceCatalog(tb).ResolveNpcPackage(npc1991).avatar_id == 0);
+    }
 }

@@ -10,9 +10,13 @@ namespace hksr::framework {
 namespace {
 // File records only. No pointer aliases escape parsing or survive a vector move.
 #pragma pack(push, 1)
-struct Header {
+struct HeaderV2 {
     char magic[8];
     std::uint32_t version, textures, materials, keywords, properties, strings;
+};
+struct HeaderV3 {
+    char magic[8];
+    std::uint32_t version, textures, materials, keywords, disabled_passes, properties, strings;
 };
 struct TextureRecord {
     std::uint32_t name_offset, name_length, path_offset, path_length, width, height, format, mips;
@@ -22,12 +26,17 @@ struct TextureRecord {
     std::uint64_t bytes;
     std::uint8_t unused_legacy_digest[32];
 };
-struct MaterialRecord {
+struct MaterialRecordV2 {
     std::uint32_t role, slot, name_offset, name_length, shader_offset, shader_length, keyword_start, keyword_count,
         property_start, property_count;
     std::int32_t queue;
 };
-struct KeywordRecord {
+struct MaterialRecordV3 {
+    std::uint32_t role, slot, name_offset, name_length, shader_offset, shader_length, keyword_start, keyword_count,
+        disabled_pass_start, disabled_pass_count, property_start, property_count;
+    std::int32_t queue;
+};
+struct StringSpanRecord {
     std::uint32_t offset, length;
 };
 struct PropertyRecord {
@@ -39,8 +48,9 @@ struct PropertyRecord {
     float scale_offset[4];
 };
 #pragma pack(pop)
-static_assert(sizeof(Header) == 32 && sizeof(TextureRecord) == 100 && sizeof(MaterialRecord) == 44 &&
-              sizeof(KeywordRecord) == 8 && sizeof(PropertyRecord) == 52);
+static_assert(sizeof(HeaderV2) == 32 && sizeof(HeaderV3) == 36 && sizeof(TextureRecord) == 100 &&
+              sizeof(MaterialRecordV2) == 44 && sizeof(MaterialRecordV3) == 52 &&
+              sizeof(StringSpanRecord) == 8 && sizeof(PropertyRecord) == 52);
 void Need(bool value, const char* text) {
     if (!value)
         throw std::invalid_argument(text);
@@ -56,24 +66,55 @@ void Range(std::uint32_t start, std::uint32_t count, std::uint32_t total) {
 }
 }
 MaterialAssets DecodeMaterialAssets(const std::vector<std::uint8_t>& bytes) {
-    const auto header = Read<Header>(bytes, 0);
-    Need(!std::memcmp(header.magic, "CPMAT02\0", 8) && header.version == 2, "unsupported material sample format");
-    const std::size_t texture_start = sizeof(Header),
-                      material_start = texture_start + std::size_t(header.textures) * sizeof(TextureRecord);
-    const auto keyword_start = material_start + std::size_t(header.materials) * sizeof(MaterialRecord);
-    const auto property_start = keyword_start + std::size_t(header.keywords) * sizeof(KeywordRecord);
-    const auto string_start = property_start + std::size_t(header.properties) * sizeof(PropertyRecord);
-    Need(string_start + header.strings == bytes.size(), "material file table spans");
+    Need(bytes.size() >= sizeof(HeaderV2), "material file too small");
+    const bool is_v3 = !std::memcmp(bytes.data(), "CPMAT03\0", 8);
+    const bool is_v2 = !is_v3 && !std::memcmp(bytes.data(), "CPMAT02\0", 8);
+    Need(is_v2 || is_v3, "unsupported material sample format");
+
+    std::uint32_t n_textures = 0, n_materials = 0, n_keywords = 0, n_disabled = 0, n_properties = 0, n_strings = 0;
+    std::size_t texture_start = 0;
+    std::size_t material_record_size = 0;
+    if (is_v3) {
+        const auto h = Read<HeaderV3>(bytes, 0);
+        Need(h.version == 3, "unsupported CPMAT03 version");
+        n_textures = h.textures;
+        n_materials = h.materials;
+        n_keywords = h.keywords;
+        n_disabled = h.disabled_passes;
+        n_properties = h.properties;
+        n_strings = h.strings;
+        texture_start = sizeof(HeaderV3);
+        material_record_size = sizeof(MaterialRecordV3);
+    } else {
+        const auto h = Read<HeaderV2>(bytes, 0);
+        Need(h.version == 2, "unsupported CPMAT02 version");
+        n_textures = h.textures;
+        n_materials = h.materials;
+        n_keywords = h.keywords;
+        n_disabled = 0;
+        n_properties = h.properties;
+        n_strings = h.strings;
+        texture_start = sizeof(HeaderV2);
+        material_record_size = sizeof(MaterialRecordV2);
+    }
+
+    const std::size_t material_start = texture_start + std::size_t(n_textures) * sizeof(TextureRecord);
+    const std::size_t keyword_start = material_start + std::size_t(n_materials) * material_record_size;
+    const std::size_t disabled_start = keyword_start + std::size_t(n_keywords) * sizeof(StringSpanRecord);
+    const std::size_t property_start = disabled_start + std::size_t(n_disabled) * sizeof(StringSpanRecord);
+    const std::size_t string_start = property_start + std::size_t(n_properties) * sizeof(PropertyRecord);
+    Need(string_start + n_strings == bytes.size(), "material file table spans");
+
     auto text = [&](std::uint32_t offset, std::uint32_t length) {
-        Need(offset < header.strings && length < header.strings - offset && !bytes[string_start + offset + length],
+        Need(offset < n_strings && length < n_strings - offset && !bytes[string_start + offset + length],
              "material string span/terminator");
         const auto* data = reinterpret_cast<const char*>(bytes.data() + string_start + offset);
         Need(!std::memchr(data, 0, length), "embedded material string terminator");
         return std::string(data, length);
     };
     MaterialAssets output;
-    output.textures.reserve(header.textures);
-    for (std::size_t i = 0; i < header.textures; ++i) {
+    output.textures.reserve(n_textures);
+    for (std::size_t i = 0; i < n_textures; ++i) {
         const auto r = Read<TextureRecord>(bytes, texture_start + i * sizeof(TextureRecord));
         TextureDescription t;
         t.name = text(r.name_offset, r.name_length);
@@ -96,25 +137,47 @@ MaterialAssets DecodeMaterialAssets(const std::vector<std::uint8_t>& bytes) {
         std::copy(std::begin(r.wrap), std::end(r.wrap), t.wrap.begin());
         output.textures.push_back(std::move(t));
     }
-    output.materials.reserve(header.materials);
-    for (std::size_t i = 0; i < header.materials; ++i) {
-        const auto r = Read<MaterialRecord>(bytes, material_start + i * sizeof(MaterialRecord));
-        Range(r.keyword_start, r.keyword_count, header.keywords);
-        Range(r.property_start, r.property_count, header.properties);
+    output.materials.reserve(n_materials);
+    for (std::size_t i = 0; i < n_materials; ++i) {
+        std::uint32_t role = 0, slot = 0, name_off = 0, name_len = 0, shader_off = 0, shader_len = 0;
+        std::uint32_t kw_start = 0, kw_count = 0, dp_start = 0, dp_count = 0, prop_start = 0, prop_count = 0;
+        std::int32_t queue = -1;
+        if (is_v3) {
+            const auto r = Read<MaterialRecordV3>(bytes, material_start + i * sizeof(MaterialRecordV3));
+            role = r.role; slot = r.slot; name_off = r.name_offset; name_len = r.name_length;
+            shader_off = r.shader_offset; shader_len = r.shader_length;
+            kw_start = r.keyword_start; kw_count = r.keyword_count;
+            dp_start = r.disabled_pass_start; dp_count = r.disabled_pass_count;
+            prop_start = r.property_start; prop_count = r.property_count;
+            queue = r.queue;
+        } else {
+            const auto r = Read<MaterialRecordV2>(bytes, material_start + i * sizeof(MaterialRecordV2));
+            role = r.role; slot = r.slot; name_off = r.name_offset; name_len = r.name_length;
+            shader_off = r.shader_offset; shader_len = r.shader_length;
+            kw_start = r.keyword_start; kw_count = r.keyword_count;
+            prop_start = r.property_start; prop_count = r.property_count;
+            queue = r.queue;
+        }
+        Range(kw_start, kw_count, n_keywords);
+        Range(dp_start, dp_count, n_disabled);
+        Range(prop_start, prop_count, n_properties);
         MaterialDescription m;
-        m.renderer_role = r.role;
-        m.slot = r.slot;
-        m.name = text(r.name_offset, r.name_length);
-        m.shader = text(r.shader_offset, r.shader_length);
-        m.render_queue = r.queue;
-        for (std::size_t j = 0; j < r.keyword_count; ++j) {
-            const auto k = Read<KeywordRecord>(bytes, keyword_start + (r.keyword_start + j) * sizeof(KeywordRecord));
+        m.renderer_role = role;
+        m.slot = slot;
+        m.name = text(name_off, name_len);
+        m.shader = text(shader_off, shader_len);
+        m.render_queue = queue;
+        for (std::size_t j = 0; j < kw_count; ++j) {
+            const auto k = Read<StringSpanRecord>(bytes, keyword_start + (kw_start + j) * sizeof(StringSpanRecord));
             m.keywords.push_back(text(k.offset, k.length));
         }
-        for (std::size_t j = 0; j < r.property_count; ++j) {
-            const auto p =
-                Read<PropertyRecord>(bytes, property_start + (r.property_start + j) * sizeof(PropertyRecord));
-            Need(p.texture >= -1 && (p.texture < 0 || static_cast<std::uint32_t>(p.texture) < header.textures),
+        for (std::size_t j = 0; j < dp_count; ++j) {
+            const auto d = Read<StringSpanRecord>(bytes, disabled_start + (dp_start + j) * sizeof(StringSpanRecord));
+            m.disabled_passes.push_back(text(d.offset, d.length));
+        }
+        for (std::size_t j = 0; j < prop_count; ++j) {
+            const auto p = Read<PropertyRecord>(bytes, property_start + (prop_start + j) * sizeof(PropertyRecord));
+            Need(p.texture >= -1 && (p.texture < 0 || static_cast<std::uint32_t>(p.texture) < n_textures),
                  "material texture index");
             MaterialProperty property;
             property.name = text(p.offset, p.length);

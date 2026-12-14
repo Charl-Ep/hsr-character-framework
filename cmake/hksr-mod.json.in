@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "character-framework",
+  "name": "Character Framework",
+  "version": "@PROJECT_VERSION@",
+  "display_version": "@HKSR_FRAMEWORK_DISPLAY_VERSION@",
+  "entry_dll": "Hksr.CharacterFramework.dll",
+  "load_order": 200,
+  "requires": {
+    "modhost": ">=1.0.0",
+    "hksr_api": ">=@HksrApi_VERSION@"
+  },
+  "preserve_paths": [
+    "ui-settings.cfg",
+    "http-settings.cfg",
+    "formations.json",
+    "external-packages.json",
+    "Layouts/",
+    "Cache/",
+    "NpcActionPackages/"
+  ],
+  "update": {
+    "manifest_urls": [
+      "https://github.com/Charl-Ep/hsr-character-framework/releases/latest/download/manifest.json",
+      "https://sourceforge.net/projects/hksr-mods/files/character-framework/latest/manifest.json/download"
+    ],
+    "public_key_hex": "66140e5ef51902545588c56cd3d567b59416606700f264cc5120024b1f06a973"
+  }
+}

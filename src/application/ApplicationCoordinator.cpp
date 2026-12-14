@@ -41,7 +41,7 @@ std::optional<OperationKind> OperationFor(const CharacterCommand& command) {
                                std::is_same_v<T, PublishTaskCatalogs> ||
                                std::is_same_v<T, SetCharacterPlaybackRate> ||
                                std::is_same_v<T, SelectCharacterExpression> || std::is_same_v<T, LocalInteractionChoice> ||
-                               std::is_same_v<T, SetCharacterModelPartVisible> ||
+                               std::is_same_v<T, SetCharacterPackageSetting> ||
                                std::is_same_v<T, FollowCharacter> || std::is_same_v<T, SetGlobalFollowPolicy> ||
                                std::is_same_v<T, SetFollowFormations>)
                 return {};
@@ -71,7 +71,7 @@ std::optional<std::string> EditedLayout(const CharacterCommand& command, const S
                                  std::is_same_v<T, LookCharacter> || std::is_same_v<T, FollowCharacter> ||
                                  std::is_same_v<T, ControlCharacterTask> ||
                                  std::is_same_v<T, SetCharacterPlaybackRate> ||
-                                 std::is_same_v<T, SetCharacterModelPartVisible>) {
+                                 std::is_same_v<T, SetCharacterPackageSetting>) {
                 if constexpr (std::is_same_v<T, ControlCharacterTask>)
                     if (value.input.operation == TaskControlOperation::Query)
                         return {};
@@ -264,8 +264,8 @@ void ApplicationCoordinator::Execute(CharacterCommand command, CommandReply& rep
                     reply.action_intent = characters_.Select(value.id, std::move(value.action));
                 else if constexpr (std::is_same_v<T, SelectCharacterExpression>)
                     characters_.SelectExpression(value.id, std::move(value.selection));
-                else if constexpr (std::is_same_v<T, SetCharacterModelPartVisible>)
-                    characters_.SetModelPartVisible(value.id, value.creation, value.renderer, value.visible, frame);
+                else if constexpr (std::is_same_v<T, SetCharacterPackageSetting>)
+                    characters_.SetPackageSetting(value.id, value.creation, value.setting_id, value.value, frame);
                 else if constexpr (std::is_same_v<T, LocalInteractionChoice>)
                     characters_.ChooseInteraction(value.id, value.creation, value.revision, value.choice, value.close, frame);
                 else if constexpr (std::is_same_v<T, SelectCatalogAction>) {

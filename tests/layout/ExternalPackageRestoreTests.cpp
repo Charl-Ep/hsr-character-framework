@@ -122,7 +122,7 @@ void Run() {
     external.source = loaded.locator;
     external.enabled = false;
     external.restore.expression_selection = ExpressionSelection{std::string("removed-pose"), .25f};
-    external.restore.hidden_model_parts = {"Bandage", "PinkSkirt"};
+    external.restore.package_settings = {{"Bandage", false}, {"PinkSkirt", false}};
     NpcMotion requested;
     requested.package = NpcPackageSelection{"missing.actions", "missing-key"};
     external.action = requested;
@@ -185,8 +185,8 @@ void Run() {
         Check(saved.characters[0].restore.expression_selection->pose == std::optional<std::string>{"removed-pose"} &&
               saved.characters[0].restore.expression_selection->transition_seconds == .25f,
               "absent pose key was silently replaced by a current choice/default");
-        Check(saved.characters[0].restore.hidden_model_parts == external.restore.hidden_model_parts,
-              "hidden parts were lost during external actor layout restoration");
+        Check(saved.characters[0].restore.package_settings == external.restore.package_settings,
+              "package settings were lost during external actor layout restoration");
         Check(restarted.characters.CaptureRestoreState(ids[1]).playback_rate == 2,
               "ordinary actor state did not survive fresh restoration");
     }
